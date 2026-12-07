@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sqlite3
+import stat
+import sys
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def measure(root, store):
+    excluded = {Path(p) for p in ("/proc", "/sys", "/dev", "/run")} | {store}
+    if root in excluded or excluded.intersection(root.parents):
+        raise ValueError(f"excluded scan root: {root}")
+    info = root.stat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"not a directory: {root}")
+
+    sizes = {root: info.st_blocks * 512}
+    pending = [root]
+    seen_dirs = {info.st_ino}
+    linked_files = set()
+    gaps = set()
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                # A stable order keeps hard-link accounting repeatable.
+                for entry in sorted(entries, key=lambda e: e.name):
+                    path = folder / entry.name
+                    if path in excluded:
+                        continue
+                    try:
+                        item = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        gaps.add(path)
+                        continue
+                    if item.st_dev != info.st_dev:
+                        continue
+                    size = item.st_blocks * 512
+                    if stat.S_ISDIR(item.st_mode):
+                        if item.st_ino not in seen_dirs:
+                            seen_dirs.add(item.st_ino)
+                            sizes[path] = size
+                            pending.append(path)
+                    else:
+                        if item.st_nlink > 1:
+                            if item.st_ino in linked_files:
+                                continue
+                            linked_files.add(item.st_ino)
+                        sizes[folder] += size
+        except OSError:
+            gaps.add(folder)
+
+    # Every child was inserted after its parent.
+    for folder in reversed(sizes):
+        if folder != root:
+            sizes[folder.parent] += sizes[folder]
+    return {"root": str(root), "sizes": {str(p): n for p, n in sizes.items()},
+            "gaps": sorted(map(str, gaps))}
+
+
+def skipped(paths):
+    if paths:
+        sample = ", ".join(repr(p) for p in sorted(paths)[:3])
+        print(f"Skipped {len(paths)} unreadable or vanished path(s): {sample}", file=sys.stderr)
+
+
+def human(n):
+    if n < 1000:
+        return f"{n} B"
+    for unit in ("kB", "MB", "GB", "TB", "PB", "EB"):
+        n /= 1000
+        if n < 1000 or unit == "EB":
+            return f"{n:.1f} {unit}"
+
+
+def compare(old, new, limit):
+    if old["root"] != new["root"]:
+        raise ValueError("different scan roots; select two snapshots of the same directory")
+    gaps = set(old["gaps"]) | set(new["gaps"])
+    missing = {Path(p) for p in gaps}
+    partial = missing | {parent for p in missing for parent in p.parents}
+    rows = []
+    for path, size in new["sizes"].items():
+        delta = size - old["sizes"].get(path, 0)
+        if delta <= 0:
+            continue
+        p = Path(path)
+        if missing and (p in partial or missing.intersection(p.parents)):
+            continue
+        rows.append((delta, path, size))
+
+    if rows:
+        print(f"{'DELTA':>11}  {'CURRENT':>11}  PATH")
+        for delta, path, size in sorted(rows, key=lambda r: (-r[0], r[1]))[:limit]:
+            print(f"{'+' + human(delta):>11}  {human(size):>11}  {path!r}")
+    else:
+        print("No growth in comparable directories.")
+    skipped(gaps)
+
+
+def load(db, name):
+    if "/" in name:
+        return json.loads(Path(name).read_text(encoding="utf-8"))
+    row = db.execute("SELECT data FROM snapshots WHERE name = ?", (name,)).fetchone()
+    if row is None:
+        raise ValueError(f"unknown snapshot: {name!r}")
+    return json.loads(row[0])
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Find where disk usage grew.")
+    modes = parser.add_subparsers(dest="command", required=True)
+    snap = modes.add_parser("snapshot", help="save a directory measurement")
+    snap.add_argument("root", type=Path, help="directory to scan")
+    snap.add_argument("--name", help="snapshot name (default: UTC timestamp)")
+    diff = modes.add_parser("compare", help="compare two snapshots, oldest first")
+    diff.add_argument("names", nargs="*", metavar="NAME")
+    diff.add_argument("-n", "--top", type=int, default=20)
+
+    args = parser.parse_args()
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    store = Path(os.environ.get("DISKDELTA_DIR") or state / "diskdelta").expanduser().resolve()
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(store / "snapshots.db")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS snapshots (name TEXT UNIQUE, data TEXT NOT NULL)")
+        if args.command == "snapshot":
+            name = args.name if args.name is not None else datetime.now(timezone.utc).isoformat()
+            if not name or "/" in name:
+                parser.error("snapshot names must be nonempty and cannot contain '/'")
+            data = measure(args.root.resolve(), store)
+            try:
+                with db:
+                    db.execute("INSERT INTO snapshots VALUES (?, ?)", (name, json.dumps(data)))
+            except sqlite3.IntegrityError:
+                raise ValueError(f"snapshot already exists: {name!r}") from None
+            print(f"Saved {name!r}")
+            skipped(data["gaps"])
+        else:
+            if args.top < 1 or len(args.names) > 2:
+                parser.error("compare accepts at most two names and --top must be positive")
+            names = args.names
+            if len(names) < 2:
+                if names:
+                    print("Only one name supplied; using the latest two snapshots.", file=sys.stderr)
+                rows = db.execute("SELECT name FROM snapshots ORDER BY rowid DESC LIMIT 2")
+                names = [row[0] for row in rows][::-1]
+                if len(names) < 2:
+                    raise ValueError("save at least two snapshots first")
+            print(f"{names[0]!r} -> {names[1]!r}")
+            compare(load(db, names[0]), load(db, names[1]), args.top)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sqlite3.Error, ValueError, KeyError) as error:
+        sys.exit(f"diskdelta: {error}")
