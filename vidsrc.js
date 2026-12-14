@@ -144,6 +144,9 @@ const vidPlayer=(()=>{
     const src=new URL(s.src);
     src.searchParams.set('ds_lang','fi,en');
     frame.title='VidSrc · '+$('#modal-title',modal).textContent;
+    // Apply before navigation. Nested players inherit the restrictions on
+    // pop-ups, downloads, custom protocols and navigating the top page.
+    frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation');
     frame.allow='autoplay; fullscreen; encrypted-media; picture-in-picture; camera \'none\'; microphone \'none\'; geolocation \'none\'; payment \'none\'; clipboard-read \'none\'; clipboard-write \'none\'';
     frame.allowFullscreen=true;
     frame.referrerPolicy='strict-origin-when-cross-origin';
@@ -152,7 +155,7 @@ const vidPlayer=(()=>{
     s.stage.replaceChildren(frame);
     s.stage.setAttribute('aria-busy','false');
     if(qualities.test(info?.quality))statusText($('#vs-quality',modal),info.quality);
-    const tip=$('.vs-alternate',modal)?'Jos toisto ei käynnisty, vaihda lähdettä yllä.':'Jos toisto ei käynnisty, katso muut vaihtoehdot nimikkeen tiedoista.';
+    const tip=$('.vs-alternate',modal)?'Jos VidSrc estää toiston, vaihda lähdettä yllä.':'Jos VidSrc estää toiston, kokeile muita vaihtoehtoja nimikkeen tiedoista.';
     statusText($('#vs-message',modal),info?tip:'Saatavuutta ei voitu tarkistaa. Kokeile toistoa soittimesta.');
     if(s.e)track(s.m,s.e);
   }

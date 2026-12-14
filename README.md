@@ -14,6 +14,12 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 Open [localhost:8080](http://localhost:8080/). The website needs no build or API keys. Artwork, remote search and streaming require an internet connection.
 
+## Editions
+
+- [Kino](https://zcvrdm77fr-dotcom.github.io/diskdelta/) announces a same-tab visit to FastFishin on every second regular click. The first click works normally. The bar shows when the next click leads to FastFishin. Back returns to Kino. The count is stored per tab, and the destination is fixed with no query or title data appended.
+- [Maxfast](https://zcvrdm77fr-dotcom.github.io/diskdelta/maxfast/) loads the same catalog and player without the FastFishin notice, click handler or redirect. The **Ilman ohjauksia** link always leads directly to this edition. Both editions share the local watchlist.
+- The counter ignores clicks inside media players, modifier clicks, synthetic events and the notice itself. The browser handles interactions inside third-party players independently from Kino.
+
 ## Use
 
 - Select **Katso tässä** or **VidSrc** to open the player inside Kino. **Elokuvan tiedot** or **Sarjan tiedot** returns to the title. If the same film or episode has an original source like Yle Areena, you can switch to it under the player.
@@ -45,7 +51,7 @@ The VidSrc integration in [vidsrc.js](vidsrc.js) uses the documented movie, seri
 
 After a user selects VidSrc, Kino requests availability for that title or episode using the [provider’s documented information endpoint](https://vidsrc.sh/vidsrc/docs/). A confirmed missing title displays a message and a way back. If the information request times out, the player can still try to load. The app builds the iframe URL from a fixed origin and validated IDs. It requests Finnish subtitles first and English second when available. It checks both the origin and sender of player events. Closing or switching sources removes the frame and cancels pending requests.
 
-Kino does not open a new tab for playback. The embedded service controls playback, may display ads or pop-ups and can restrict content. Other explicitly marked provider links still open their own sites. No API key, account secret or video file is hosted in this repository. The original free collection counts exclude VidSrc.
+Kino does not open a new tab for playback. Both editions sandbox VidSrc before loading it. The player cannot open pop-ups or navigate the top window. It can still show ads or navigate within its own frame. If the provider refuses sandboxed playback, choose another available source from the title details. Kino never retries without the sandbox. Other explicitly marked provider links still open their own sites. No API key, account secret or video file is hosted in this repository. The original free collection counts exclude VidSrc.
 
 ## Publish
 

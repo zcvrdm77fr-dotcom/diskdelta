@@ -476,7 +476,7 @@ function details(m){
       ${m.fi?'<div class="original">'+attr(m.title)+'</div>':''}${meta(m)}
       ${blurbs[m.id]?'<p class="plot">'+attr(blurbs[m.id])+'</p>':''}
       <div class="actions source-actions">${play}${vidPlayer.button(m)}${listButton(m)}</div>
-      <p class="note vs-info">VidSrc-soitin avautuu tässä ikkunassa ja voi näyttää mainoksia tai ponnahdusikkunoita. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
+      <p class="note vs-info">VidSrc-soittimen ponnahdusikkunat ja siirtymät pois Kinosta on estetty. Soittimen sisällä voi näkyä mainoksia. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
       ${vidPlayer.picker(m)}
       ${m.episodes?.length?episodeBlock:''}
       ${free(m)&&!m.series?'<div class="between credit"><strong>'+source(m)+'</strong>'+sourceLink(m)+'</div>':''}
@@ -585,7 +585,7 @@ function about(){
     <p>Verkkohaku ja jaksoluettelot käyttävät Cinemetaa. Kuvat ja arvosanat ovat peräisin Metahubista, TMDB:stä, JustWatchista, Yleltä, Finnasta ja Blender Studiolta. Kuvien ja elokuvien oikeudet kuuluvat niiden tekijöille ja oikeudenhaltijoille.</p>
     <p>Katselupaikkojen lähde on ${external('https://www.justwatch.com/fi','JustWatch Suomi')}. Suorat linkit on koottu 14.12.2026. Ajantasaisen tilanteen voit tarkistaa nimikkeen JustWatch-linkistä.</p>
     <h3>VidSrc</h3>
-    <p>VidSrc-soitin ladataan Kinon katseluikkunaan vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Palvelu voi näyttää mainoksia. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista. Jos videota ei löydy, palaa nimikkeen tietoihin ja kokeile toista lähdettä.</p>
+    <p>VidSrc-soitin ladataan Kinon katseluikkunaan vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Selain estää soitinta avaamasta uusia ikkunoita tai vaihtamasta Kinon osoitetta. Soitin voi silti näyttää mainoksia omassa ikkunassaan tai keskeyttää toiston. Jos näet ilmoituksen “Iframe Sandbox Detected”, kokeile toista lähdettä. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista.</p>
     <h3>Omat tiedot</h3><p>Oma lista, tunnistevalinnat, viimeksi avatut jaksot ja Blender-videoiden katselukohdat tallentuvat tähän selaimeen. Haku lähettää hakusanat Cinemetalle. Kuvien ja videoiden lataus yhdistää ulkoisiin palveluihin.</p></div>`);
 }
 $('#about').onclick=about;

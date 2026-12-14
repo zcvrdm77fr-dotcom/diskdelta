@@ -1,0 +1,23 @@
+/* Only the regular edition loads the FastFishin notice. */
+body:has(#partner-slot:not([hidden])){--partner-height:40px}
+body:has(#partner-slot:not([hidden])) #head{top:var(--partner-height)}
+#partner-slot{height:var(--partner-height);position:sticky;top:0;z-index:25}
+#partner{display:flex;align-items:center;justify-content:center;gap:20px;min-height:var(--partner-height);background:#16191f;color:#e5e8ed;padding:5px 14px;border-bottom:1px solid #ffffff17;font-size:.86rem;line-height:1.28;font-weight:550}
+#partner[data-next]{background:#34221b;color:#ffe7d7;border-color:#884c33}
+#partner a{font-weight:750;color:#ffad90;flex-shrink:0;min-height:28px;gap:6px}
+#partner a:hover{text-decoration:underline;text-underline-offset:3px}
+#partner svg{width:14px;height:14px}
+dialog #partner{position:sticky;top:0;z-index:5}
+dialog #partner+.close{top:calc(var(--partner-height) + 15px)}
+dialog.player:has(#partner):has(.inline-watch){width:min(1180px,96vw,calc((95dvh - 166px - var(--partner-height)) * 1.7778))}
+@media(max-width:610px){
+  body:has(#partner-slot:not([hidden])){--partner-height:52px}
+  #partner{justify-content:space-between;font-size:.78rem;gap:10px;padding-inline:12px}
+  #partner span{max-width:210px}
+  #partner a{min-height:36px}
+}
+@media(max-width:370px){
+  body:has(#partner-slot:not([hidden])){--partner-height:60px}
+  #partner{font-size:.74rem;gap:7px;padding-inline:8px}
+  #partner svg{display:none}
+}
