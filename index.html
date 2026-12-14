@@ -3,37 +3,39 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Kino – Elokuvat</title>
-  <meta name="description" content="Selailtavaa leffailtaan. Katso kotimaisia klassikoita ja lyhytelokuvia ilmaiseksi, löydä Suomen katselupalvelut ja tallenna suosikit omalle listalle.">
+  <title>Kino – Elokuvat ja sarjat</title>
+  <meta name="description" content="Selailtavaa leffailtaan. Katso elokuvia ja sarjoja ilmaiseksi, löydä Suomen katselupalvelut ja tallenna suosikit omalle listalle.">
   <meta name="theme-color" content="#0b0c10">
   <link rel="icon" href="mark.svg">
   <link rel="preload" href="dm.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="https://image.tmdb.org/t/p/w1280/87IVlclAfWL6mdicU1DDuxdwXwe.jpg" as="image" fetchpriority="high">
+  <link rel="preload" href="https://images.metahub.space/background/medium/tt7631058/img" as="image" fetchpriority="high">
   <link rel="preconnect" href="https://images.metahub.space">
-  <link rel="stylesheet" href="kino.css">
+  <link rel="stylesheet" href="kino.css?v=2">
   <script defer src="catalog.js"></script>
   <script defer src="elonet.js"></script>
   <script defer src="shorts.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="films.js"></script>
+  <script defer src="series.js"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
   <header id="head">
     <div class="top wrap">
       <a class="brand" href="#koti" aria-label="Kino, etusivu"><img src="mark.svg" alt="" width="42" height="42">Kino</a>
       <nav aria-label="Päänavigaatio">
-        <a href="#koti">Etusivu</a><a href="#elokuvat">Elokuvat</a><a href="#ilmaiset">Ilmaiset</a>
+        <a href="#koti">Etusivu</a><a href="#elokuvat">Elokuvat</a><a href="#sarjat">Sarjat</a><a href="#ilmaiset">Ilmaiset</a>
         <div class="genrebox"><button id="genres" aria-expanded="false" aria-controls="genrelist">Genret <i data-icon="down"></i></button><div id="genrelist" hidden></div></div>
       </nav>
       <div id="searchbar">
-        <label for="query" aria-label="Hae elokuvia"><i data-icon="search"></i></label>
-        <input id="query" type="search" autocomplete="off" placeholder="Hae elokuvia..." aria-label="Hae elokuvia" maxlength="100">
+        <label for="query" aria-label="Hae elokuvia ja sarjoja"><i data-icon="search"></i></label>
+        <input id="query" type="search" autocomplete="off" placeholder="Hae leffaa tai sarjaa…" aria-label="Hae elokuvia ja sarjoja" maxlength="100">
         <kbd>/</kbd><button id="clear" hidden aria-label="Sulje haku"><i data-icon="x"></i></button>
       </div>
       <button id="find" aria-label="Avaa haku"><i data-icon="search"></i></button>
       <a class="my" href="#lista"><i data-icon="bookmark"></i>Oma lista</a>
     </div>
   </header>
-  <main id="main"><noscript>Ota JavaScript käyttöön katsellaksesi elokuvia.</noscript></main>
+  <main id="main"><noscript>Ota JavaScript käyttöön katsellaksesi elokuvia ja sarjoja.</noscript></main>
   <footer class="wrap"><a class="brand" href="#koti"><img src="mark.svg" alt="" width="28" height="28">Kino</a><span>Suomi</span><button id="about">Tietoa ja lähteet</button></footer>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div role="status" id="notice"></div>
