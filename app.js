@@ -47,6 +47,13 @@ const blurbs={
   fi107867:'Lapin tuntureilla nuori Pirita turvautuu šamaanin apuun saadakseen miehensä rakkauden takaisin. Toiveella on hirvittävä hinta.'
 };
 elonet[0].alias='The Unknown Soldier';
+// These film names are shared by different releases. Follow the linked Areena film.
+const releaseInfo={
+  tm449046:{year:2023,alias:'Family Time',rating:null,art:null},
+  tm98935:{year:1961,alias:null,rating:null,art:null,genres:['Lyhytelokuva']},
+  tm108907:{year:1955}
+};
+for(const m of films)if(releaseInfo[m.id])Object.assign(m,releaseInfo[m.id]);
 const active = e=>!e.until || Date.parse(e.until)>Date.now();
 const free = m=>Boolean(m.video||m.vod||m.film||m.yle||m.episodes?.length);
 const source = m=>m.yle?'Yle Areena':m.vod?'Elonet':m.video?'Blender Studio':m.film?'YouTube':'';
@@ -59,9 +66,13 @@ for(const m of [...films,...series]){
     const providers=[...(old.watch||[]),...(m.watch||[])];
     const watch=providers.filter(([n,t],i)=>providers.findIndex(p=>p[0]===n&&p[1]===t)===i);
     Object.assign(old,{...m,...old,watch});
-  }else if(free(m)||m.watch?.length)listById.set(m.id,m);
+  }else listById.set(m.id,m);
 }
 const byId=id=>listById.get(id);
+const imdbIndex=new Map();
+for(const m of listById.values()){
+  if(titleIds[m.id])imdbIndex.set(titleIds[m.id],m);
+}
 const pick=xs=>xs.split(' ').map(byId).filter(Boolean);
 const popular=pick('tt1877830 tt0816692 tt6263850 tt16311594 tt9362722 tt15398776 tt10366206 tt12042730 tt1856101 tt1745960 tt1375666 tt1630029 tt15239678 tt12037194 tt7286456 tt5950044 tt1160419 tt9603208');
 const uniq=arr=>[...new Map(arr.map(m=>[m.id,m])).values()];
@@ -106,7 +117,7 @@ const runtime=min=>min?[min>=60?Math.floor(min/60)+' t':'',min%60?min%60+' min':
 const rating=m=>Number(m.rating)>0?'<span class="rating" title="IMDb">'+icon('star')+Number(m.rating).toFixed(1).replace('.',',')+'</span>':'';
 const metahub=(m,type)=>'https://images.metahub.space/'+type+'/'+(type==='poster'?'small':'medium')+'/'+m.id+'/img';
 const poster=m=>m.vod||m.finna?'https://api.finna.fi/Cover/Show?source=Solr&id=kavi.elonet_elokuva_'+(m.finna||m.id.slice(2))+'&index=0&size=medium':
-  m.still||(m.art?'https://images.justwatch.com/poster/'+m.art+'/s332':metahub(m,'poster'));
+  m.still||(!m.art&&m.yi?'https://img.img-cdn.yle.fi/f_jpg,crop_limit,w_480,h_480/'+m.yi:m.art?'https://images.justwatch.com/poster/'+m.art+'/s332':metahub(m,'poster'));
 const scene=m=>m.id==='tt15239678'?'https://image.tmdb.org/t/p/w1280/87IVlclAfWL6mdicU1DDuxdwXwe.jpg':
   m.still||(m.yi?'https://img.img-cdn.yle.fi/f_jpg,crop_limit,w_960,h_960/'+m.yi:m.id.startsWith('tt')?metahub(m,'background'):poster(m));
 function meta(m){
@@ -136,7 +147,7 @@ function card(m,index){
         ${pct?'<progress value="'+Number(pct)+'"></progress>':''}
       </span>
       <span class="card-title" title="${attr(label(m))}">${attr(label(m))}</span>
-      <span class="sub">${[m.year,m.series?'Sarja':'Elokuva',attr(source(m.episodes?.[0]||m)||m.watch?.[0]?.[0]||'Etsi palvelu')].filter(Boolean).join(' · ')}</span>
+      <span class="sub">${[m.year,m.series?'Sarja':'Elokuva',attr(source(m.episodes?.[0]||m)||m.watch?.[0]?.[0]||'VidSrc')].filter(Boolean).join(' · ')}</span>
     </button>${listButton(m,true)}</article>`;
 }
 document.addEventListener('error',e=>{
@@ -158,7 +169,7 @@ function hero(){
   return `<div class="art ${cls}"><img fetchpriority="high" class="backdrop" alt="" src="${cls==='rings'?metahub(m,'background'):scene(m)}" ></div>
   <div class="hero-copy"><h1 class="${cls}"><img class="movie-logo" alt="${attr(m.title)}" src="${metahub(m,'logo')}"></h1>
     ${meta(m)}<p class="synopsis">${attr(blurbs[m.id])}</p>
-    <div class="actions"><button class="btn primary" data-open="${m.id}">${free(m)?icon('play')+(m.series?'Katso jaksot':'Katso nyt'):icon('film')+'Katselupaikat'}</button>${listButton(m)}</div>
+    <div class="actions"><button class="btn primary" data-open="${m.id}">${free(m)?icon('play')+(m.series?'Katso jaksot':'Katso nyt'):icon('play')+'Katso'}</button>${listButton(m)}</div>
   </div>
   <div class="slider"><div class="dots">${slides.map((id,i)=>`<button data-slide="${i}" class="${slide===i?'active':''}" aria-label="${attr(label(byId(id)))}" aria-pressed="${slide===i}"></button>`).join('')}</div>
     <button class="circle" data-slide="prev" aria-label="Edellinen poiminta">${icon('left')}</button>
@@ -211,13 +222,13 @@ function browse(title,items){
   const hasFilters=!['lista','jatka'].includes(view)&&items.length>0;
   const mixed=items.some(m=>m.series)&&items.some(m=>!m.series);
   const genreChoices=genres.filter(g=>items.some(m=>m.genres.includes(g)));
-  const services=m=>[...new Set([source(m.episodes?.[0]||m),...(m.watch||[]).map(([name])=>name)].filter(Boolean))];
+  const services=m=>[...new Set([vidPlayer.identifier(m)?'VidSrc':'',source(m.episodes?.[0]||m),...(m.watch||[]).map(([name])=>name)].filter(Boolean))];
   const providers=['sarjat','elokuvat'].includes(view)?Array.from(new Set(items.flatMap(services))).sort((a,b)=>a.localeCompare(b,'fi')):[];
   const filters=hasFilters?[
     providers.length?dropdown('provider','Palvelu',[['','Kaikki palvelut'],...providers.map(name=>[name,name])]):'',
     genreChoices.length>1&&!view.startsWith('genre/')?dropdown('genre','Genre',[['','Kaikki genret'],...genreChoices.map(g=>[g,g])]):'',
     mixed?dropdown('kind','Tyyppi',[['','Kaikki tyypit'],['movie','Elokuvat'],['series','Sarjat']]):'',
-    items.some(free)&&!items.every(free)?dropdown('access','Saatavuus',[['','Saatavuus'],['free','Katso tässä'],['service','Muissa palveluissa']]):'',
+    items.some(free)&&!items.every(free)?dropdown('access','Saatavuus',[['','Saatavuus'],['free','Ilmaiset'],['service','Muissa palveluissa']]):'',
     ['ilmaiset','jaksot'].includes(view)?dropdown('source','Lähde',[['','Kaikki lähteet'],...['Yle Areena','Elonet','YouTube','Blender Studio'].filter(v=>items.some(m=>source(m.episodes?.[0]||m)===v)).map(v=>[v,v])]):'',
     dropdown('order','Järjestys',[['','Suositellut'],['new','Uusimmat'],['old','Vanhimmat'],['abc','Nimi A–Ö'],...(items.some(m=>m.rating)?[['rating','Arvosana']]:[])])
   ].join(''):'';
@@ -255,8 +266,11 @@ function fromRemote(r){
   if(!['movie','series'].includes(r.type)||!/^tt\d{5,12}$/.test(id)||typeof r.name!=='string')return;
   const item=byId(id);
   if(item&&!item.remote)return item;
-  const localHit=localMatch(r);
-  if(localHit)return localHit;
+  const localHit=imdbIndex.get(id)||localMatch(r);
+  if(localHit&&kindOf(localHit)===r.type&&(!vidPlayer.identifier(localHit)||vidPlayer.identifier(localHit)===id)){
+    if(!vidPlayer.identifier(localHit))localHit.imdb=id;
+    return localHit;
+  }
   const trailer=r.trailers?.find(x=>/^[\w-]{11}$/.test(x.source))?.source;
   const m={id,title:r.name,series:r.type==='series',year:parseInt(r.year||r.releaseInfo)||0,genres:[].concat(r.genre||r.genres||[]).map(g=>genreNames[g]||g),min:parseInt(r.runtime)||0,rating:parseFloat(r.imdbRating)||0,
     director:[].concat(r.director||[]).join(', '),cast:[].concat(r.cast||[]).slice(0,4).join(', '),trailer,remote:true};
@@ -399,7 +413,7 @@ function watchOptions(m){
   const offers=(m.watch||[]).filter(([name])=>!(name==='Yle Areena'&&m.episodes?.length));
   if(free(m)&&!offers.length)return '';
   const provider=offers.length?offers.map(([name,type,url])=>external(url,'<strong>'+attr(name)+'</strong><span>'+attr(type==='Kaikki jaksot'?'Sarjan sivu':type)+icon('right')+'</span>')).join(''):'';
-  const link=external(m.jw||jwSearch(m.title),'JustWatch'+icon('right'),'textlink');
+  const link=external((releaseInfo[m.id]&&m.yle?null:m.jw)||jwSearch(m.title),'JustWatch'+icon('right'),'textlink');
   return `<div class="between"><h3>${provider?'Katselu Suomessa':'Etsi katselupaikka'}</h3>${link}</div>
     ${provider?'<div class="providers">'+provider+'</div><p class="note">Tarkista saatavuus ja hinta palvelusta.</p>':
     '<div class="providers">'+external(jwSearch(m.title),'<strong>Hae katselupaikat</strong><span>JustWatch'+icon('right')+'</span>')+external('https://areena.yle.fi/hae?q='+encodeURIComponent(label(m)),'<strong>Hae Yle Areenasta</strong><span>Haku'+icon('right')+'</span>')+'</div>'}`;
@@ -428,12 +442,13 @@ function episodePanel(m){
   const choice=available.length>1?`<label class="select"><select id="season" aria-label="Kausi">${available.map(s=>`<option value="${s}" ${season===s?'selected':''}>Kausi ${s}</option>`).join('')}</select>${icon('down')}</label>`:'<strong>Kausi '+season+'</strong>';
   const links=eps.map((e,i)=>{
     if(e.s!==season)return '';
-    const sub=[runtime(e.min),expiry(e),inline&&stamp(e)===last?'Viimeksi avattu':''].filter(Boolean).join(' · ');
+    const sub=[runtime(e.min),expiry(e),stamp(e)===last?'Viimeksi avattu':''].filter(Boolean).join(' · ');
     const text=`<span class="ep-no">${e.n}</span><span class="ep-name">${attr(e.name||'Jakso '+e.n)}${sub?'<small>'+attr(sub)+'</small>':''}</span>`;
-    return inline?`<button data-ep="${i}" data-show="${m.id}" class="ep">${text}${icon('play')}</button>`:`<div class="ep">${text}</div>`;
+    if(!inline)return vidPlayer.episodeButton(m,e,text);
+    return `<div class="ep-choice"><button data-ep="${i}" data-show="${m.id}" class="ep" title="${attr(source(e))}">${text}${icon('play')}</button>${vidPlayer.episodeButton(m,e)}</div>`;
   }).join('');
-  return `<div class="between"><h3>${inline?'Katso tässä':'Jaksoluettelo'}</h3>${choice}</div>
-    ${inline?'':'<p class="note">Valitse jakso katselupalvelussa. Kausien saatavuus vaihtelee.</p>'}
+  return `<div class="between"><h3>${inline?source(eps[0]):'VidSrc · Jaksot'}</h3>${choice}</div>
+    ${inline?'':'<p class="note">Valitse jakso avataksesi sen uudessa välilehdessä.</p>'}
     <div class="episodes">${links}</div>
     ${inline?'<div class="ep-source"><span>'+source(eps[0])+' · '+eps.length+(eps.length===1?' jakso Kinossa':' jaksoa Kinossa')+'</span>'+(m.areena?external('https://areena.yle.fi/'+m.areena,'Sarja Areenassa'+icon('right'),'textlink'):'')+'</div>':''}`;
 }
@@ -458,26 +473,32 @@ function details(m){
       <h2 id="modal-title">${attr(label(m))}</h2>
       ${m.fi?'<div class="original">'+attr(m.title)+'</div>':''}${meta(m)}
       ${blurbs[m.id]?'<p class="plot">'+attr(blurbs[m.id])+'</p>':''}
-      <div class="actions">${play}${listButton(m)}</div>
+      <div class="actions source-actions">${play}${vidPlayer.button(m)}${listButton(m)}</div>
+      <p class="note vs-info">VidSrc avautuu uuteen välilehteen ja voi näyttää mainoksia. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
+      ${vidPlayer.picker(m)}
       ${m.episodes?.length?episodeBlock:''}
       ${free(m)&&!m.series?'<div class="between credit"><strong>'+source(m)+'</strong>'+sourceLink(m)+'</div>':''}
       ${m.yle||m.episodes?.[0]?.yle?'<p class="note">'+(m.yle&&expiry(m)?expiry(m)+'. ':'')+'Yle Areena voi vaatia kirjautumisen tai rajoittaa katselua alueen mukaan.</p>':''}
-      ${watchOptions(m)}
       ${!m.episodes?.length?episodeBlock:''}
+      ${watchOptions(m)}
       ${info}
       ${trailer}
       ${needsGuide||m.remote&&!m.complete?'<p class="note" id="loading">Haetaan lisätietoja…</p>':''}
-      ${m.id.startsWith('tt')?external('https://www.imdb.com/title/'+m.id+'/','IMDb'+icon('right'),'textlink imdb'):''}
+      ${(m.id.startsWith('tt')||titleIds[m.id])?external('https://www.imdb.com/title/'+(titleIds[m.id]||m.id)+'/','IMDb'+icon('right'),'textlink imdb'):''}
     </div></div>`;
 }
 async function metadata(m){
   const signal=AbortSignal.timeout(9000);
   let id=m.id;
   if(!id.startsWith('tt')){
+    id=titleIds[m.id]||m.imdb||id;
+  }
+  if(!id.startsWith('tt')){
     const search=await requestJSON(searchURL(kindOf(m),m.alias||m.title),signal);
     const match=search.metas.find(r=>localMatch(r)===m);
     id=match?.imdb_id||match?.id;
     if(!/^tt\d{5,12}$/.test(id))throw Error();
+    m.imdb=id;
   }
   const {meta}=await requestJSON(cbase+'meta/'+kindOf(m)+'/'+id+'.json',signal);
   if((meta?.imdb_id||meta?.id)!==id||meta.type!==kindOf(m))throw Error();
@@ -496,7 +517,7 @@ function makeGuide(meta){
 async function openMovie(m){
   dialog(details(m),'movie');
   modal.dataset.id=m.id;
-  const here=()=>modal.open&&modal.classList.contains('movie')&&modal.dataset.id===m.id;
+  const here=()=>modal.open&&modal.classList.contains('movie')&&modal.dataset.id===m.id&&Boolean($('.detail',modal));
   if(!(m.remote&&!m.complete)&&!(m.series&&!free(m)&&!m.guide))return;
   try{
     const meta=await metadata(m);
@@ -505,7 +526,10 @@ async function openMovie(m){
     item.complete=true;
     if(saved.has(item.id))saved.set(item.id,item);
     if(!here())return;
-    if(m.remote)dialog(details(item),'movie');
+    if(m.remote){
+      dialog(details(item),'movie');
+      modal.dataset.id=item.id;
+    }
     else{
       $('#episode-panel').innerHTML=episodePanel(item);
       $('#loading')?.remove();
@@ -558,7 +582,9 @@ function about(){
     <p>Elokuvia ja sarjoja tarjoaa ${external('https://areena.yle.fi/','Yle Areena')}. Kotimaisia klassikoita tarjoaa ${external('https://elonet.finna.fi/','Elonet')} (Taide- ja kulttuurivirasto, ${external('https://www.finna.fi/','Finna')}). Lyhytelokuvien lähde on ${external('https://studio.blender.org/films/','Blender Studio')}. YouTube-elokuvat ja trailerit toistuvat julkaisijan omassa soittimessa. Osa videoista voi olla aluerajattuja.</p>
     <p>Verkkohaku ja jaksoluettelot käyttävät Cinemetaa. Kuvat ja arvosanat ovat peräisin Metahubista, TMDB:stä, JustWatchista, Yleltä, Finnasta ja Blender Studiolta. Kuvien ja elokuvien oikeudet kuuluvat niiden tekijöille ja oikeudenhaltijoille.</p>
     <p>Katselupaikkojen lähde on ${external('https://www.justwatch.com/fi','JustWatch Suomi')}. Suorat linkit on koottu 14.12.2026. Ajantasaisen tilanteen voit tarkistaa nimikkeen JustWatch-linkistä.</p>
-    <h3>Omat tiedot</h3><p>Oma lista, viimeksi avatut jaksot ja Blender-videoiden katselukohdat tallentuvat tähän selaimeen. Haku lähettää hakusanat Cinemetalle. Kuvien ja videoiden lataus yhdistää ulkoisiin palveluihin.</p></div>`);
+    <h3>VidSrc</h3>
+    <p>VidSrc avautuu omassa välilehdessään vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Palvelu voi näyttää mainoksia. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista. Jos videota ei löydy, palaa nimikkeen tietoihin ja kokeile toista lähdettä.</p>
+    <h3>Omat tiedot</h3><p>Oma lista, tunnistevalinnat, viimeksi avatut jaksot ja Blender-videoiden katselukohdat tallentuvat tähän selaimeen. Haku lähettää hakusanat Cinemetalle. Kuvien ja videoiden lataus yhdistää ulkoisiin palveluihin.</p></div>`);
 }
 $('#about').onclick=about;
 modal.addEventListener('close',()=>{
@@ -617,5 +643,5 @@ document.addEventListener('keydown',e=>{
     if(e.key==='ArrowLeft')setSlide(slide-1);
   }
 });
+vidPlayer.init();
 resetNav();
-
