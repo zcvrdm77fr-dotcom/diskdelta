@@ -431,4 +431,38 @@ button.ep:focus-visible{outline-offset:-4px}
 }
 
 .detail .vs-info .textlink{font-size:inherit;color:#e3e3ed;margin-left:4px;text-decoration:underline;text-underline-offset:3px}
-a.ep:hover{background:#ffffff0f}
+
+/* In-page player */
+dialog.player:has(.inline-watch){width:min(1180px,96vw,calc((95dvh - 166px) * 1.7778));min-width:min(96vw,620px)}
+.inline-watch .vs-stage{position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:#08090d;color:#eef0f5;overflow:hidden}
+.vs-stage > iframe{width:100%;height:100%;position:absolute;inset:0}
+.vs-loading,.vs-unavailable{display:flex;align-items:center;justify-content:center;text-align:center;gap:12px;padding:12px}
+.vs-loading{font-weight:550;color:#c5c6cb}
+.vs-loading svg{color:#ff594b;width:25px;height:25px}
+.vs-unavailable{flex-direction:column}
+.vs-unavailable p{font-size:.92rem;color:var(--dim)}
+.vs-unavailable .btn{min-height:40px;font-size:.92rem;padding:0 12px}
+.inline-watch .vs-bar{gap:14px;padding-block:16px 10px}
+.vs-source,.vs-support{display:flex;align-items:center;gap:10px}
+.vs-source{font-size:.91rem;flex-wrap:wrap}
+.vs-alternate{border-left:1px solid var(--line);padding-left:12px}
+.vs-alternate svg{color:#ff6357}
+#vs-quality:empty{display:none}
+#vs-quality{border:1px solid var(--line);border-radius:5px;font-weight:650;font-size:.78rem;color:#e3e3ed;padding:1px 5px}
+.vs-support{padding:0 22px 15px;justify-content:space-between}
+.vs-support .textlink{font-size:.825rem;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.vs-support .note{margin:0;font-size:.84rem}
+.vs-bar button,.vs-support button{min-height:30px}
+@media(max-width:720px){
+  .inline-watch .vs-bar{padding:10px 13px 6px;gap:8px}
+  .vs-source{gap:7px;font-size:.84rem}
+  .vs-support{align-items:flex-start;flex-direction:column;padding:0 13px 10px;gap:5px}
+  .vs-support .note:empty{display:none}
+  .vs-unavailable{gap:6px}
+  .vs-unavailable p{font-size:.85rem}
+  .vs-alternate{padding-left:7px}
+}
+@media(orientation:landscape) and (max-height:520px){
+  dialog.player:has(.inline-watch){width:min(96vw,150dvh);min-width:0;max-height:97dvh}
+  .inline-watch h2{padding-block:14px;font-size:1.04rem}
+}

@@ -402,6 +402,7 @@ main.addEventListener('change',e=>{
 
 const closeBtn='<button class="circle close" data-close aria-label="Sulje">'+icon('x')+'</button>';
 function dialog(html,kind=''){
+  vidPlayer.stop();
   $('video',modal)?.pause();
   modal.className=kind;
   modal.innerHTML=closeBtn+html;
@@ -438,7 +439,8 @@ function episodePanel(m){
   const inline=Boolean(m.episodes?.length);
   const last=episodeHistory[m.id];
   const available=[...new Set(eps.map(e=>e.s))];
-  const season=seasons.get(m.id)||eps.find(e=>stamp(e)===last)?.s||available[0];
+  const selected=seasons.get(m.id);
+  const season=available.includes(selected)?selected:eps.find(e=>stamp(e)===last)?.s||available[0];
   const choice=available.length>1?`<label class="select"><select id="season" aria-label="Kausi">${available.map(s=>`<option value="${s}" ${season===s?'selected':''}>Kausi ${s}</option>`).join('')}</select>${icon('down')}</label>`:'<strong>Kausi '+season+'</strong>';
   const links=eps.map((e,i)=>{
     if(e.s!==season)return '';
@@ -448,7 +450,7 @@ function episodePanel(m){
     return `<div class="ep-choice"><button data-ep="${i}" data-show="${m.id}" class="ep" title="${attr(source(e))}">${text}${icon('play')}</button>${vidPlayer.episodeButton(m,e)}</div>`;
   }).join('');
   return `<div class="between"><h3>${inline?source(eps[0]):'VidSrc · Jaksot'}</h3>${choice}</div>
-    ${inline?'':'<p class="note">Valitse jakso avataksesi sen uudessa välilehdessä.</p>'}
+    ${inline?'':'<p class="note">Valitse jakso katsoaksesi sen tässä ikkunassa.</p>'}
     <div class="episodes">${links}</div>
     ${inline?'<div class="ep-source"><span>'+source(eps[0])+' · '+eps.length+(eps.length===1?' jakso Kinossa':' jaksoa Kinossa')+'</span>'+(m.areena?external('https://areena.yle.fi/'+m.areena,'Sarja Areenassa'+icon('right'),'textlink'):'')+'</div>':''}`;
 }
@@ -474,7 +476,7 @@ function details(m){
       ${m.fi?'<div class="original">'+attr(m.title)+'</div>':''}${meta(m)}
       ${blurbs[m.id]?'<p class="plot">'+attr(blurbs[m.id])+'</p>':''}
       <div class="actions source-actions">${play}${vidPlayer.button(m)}${listButton(m)}</div>
-      <p class="note vs-info">VidSrc avautuu uuteen välilehteen ja voi näyttää mainoksia. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
+      <p class="note vs-info">VidSrc-soitin avautuu tässä ikkunassa ja voi näyttää mainoksia tai ponnahdusikkunoita. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
       ${vidPlayer.picker(m)}
       ${m.episodes?.length?episodeBlock:''}
       ${free(m)&&!m.series?'<div class="between credit"><strong>'+source(m)+'</strong>'+sourceLink(m)+'</div>':''}
@@ -556,7 +558,7 @@ function playMovie(original,trailer=false,index=-1){
     `<video controls playsinline autoplay preload="auto" poster="${attr(m.still)}" src="${attr(m.video)}"></video>`;
   dialog(`<div class="watching"><h2 id="modal-title">${attr(name)}</h2>
     ${player}<p id="player-msg" role="status"></p>
-    <div class="between"><button class="textlink" data-return="${m.id}">${icon('left')}${original.series?'Sarjan tiedot':'Elokuvan tiedot'}</button>${next}${sourceLink(m,trailer)}</div></div>`,'player');
+    <div class="between"><button class="textlink" data-return="${m.id}">${icon('left')}${original.series?'Sarjan tiedot':'Elokuvan tiedot'}</button>${next}${!trailer?`<button class="textlink" data-vs="${original.id}"${ep?` data-season="${ep.s}" data-episode="${ep.n}"`:''}>${icon('play')}VidSrc</button>`:''}${sourceLink(m,trailer)}</div></div>`,'player');
   const video=$('video',modal);
   if(!video)return;
   const storePosition=()=>{
@@ -583,7 +585,7 @@ function about(){
     <p>Verkkohaku ja jaksoluettelot käyttävät Cinemetaa. Kuvat ja arvosanat ovat peräisin Metahubista, TMDB:stä, JustWatchista, Yleltä, Finnasta ja Blender Studiolta. Kuvien ja elokuvien oikeudet kuuluvat niiden tekijöille ja oikeudenhaltijoille.</p>
     <p>Katselupaikkojen lähde on ${external('https://www.justwatch.com/fi','JustWatch Suomi')}. Suorat linkit on koottu 14.12.2026. Ajantasaisen tilanteen voit tarkistaa nimikkeen JustWatch-linkistä.</p>
     <h3>VidSrc</h3>
-    <p>VidSrc avautuu omassa välilehdessään vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Palvelu voi näyttää mainoksia. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista. Jos videota ei löydy, palaa nimikkeen tietoihin ja kokeile toista lähdettä.</p>
+    <p>VidSrc-soitin ladataan Kinon katseluikkunaan vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Palvelu voi näyttää mainoksia. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista. Jos videota ei löydy, palaa nimikkeen tietoihin ja kokeile toista lähdettä.</p>
     <h3>Omat tiedot</h3><p>Oma lista, tunnistevalinnat, viimeksi avatut jaksot ja Blender-videoiden katselukohdat tallentuvat tähän selaimeen. Haku lähettää hakusanat Cinemetalle. Kuvien ja videoiden lataus yhdistää ulkoisiin palveluihin.</p></div>`);
 }
 $('#about').onclick=about;

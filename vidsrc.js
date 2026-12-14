@@ -24,13 +24,10 @@ const vidPlayer=(()=>{
     return base+'/'+ep.s+'/'+ep.n;
   }
   function launch(m,e,content,cls,caption){
-    const id=identifier(m);
-    const attrs=`class="${cls}" data-vs="${m.id}"${epData(e)} aria-label="${attr(caption)}"`;
-    if(!id)return `<button type="button" ${attrs}>${content}</button>`;
-    return `<a ${attrs} href="${attr(url(m,id,e))}" target="_blank" rel="noopener noreferrer" title="Avautuu uuteen välilehteen">${content}</a>`;
+    return `<button type="button" class="${cls}" data-vs="${m.id}"${epData(e)} aria-label="${attr(caption)}">${content}</button>`;
   }
   function button(m){
-    const text=free(m)?'VidSrc':'Avaa VidSrc';
+    const text=free(m)?'VidSrc':'Katso tässä';
     return launch(m,null,icon('play')+text,'btn vs-open'+(free(m)?'':' primary'),text);
   }
   function episodeButton(m,e,content=''){
@@ -68,9 +65,140 @@ const vidPlayer=(()=>{
     if(id===initial(m))overrides.delete(m.id);
     else overrides.set(m.id,id);
     persist('source-ids',Object.fromEntries(overrides));
-    track(m,e);
-    window.open(url(m,id,e),'_blank','noopener,noreferrer');
-    openMovie(m);
+    open(m,e);
+  }
+  // Bind availability checks and player events to the currently visible dialog.
+  let session;
+  const qualities=/^(?:[1-9]\d{2,3}p|4K|8K|DVD|HD|CAM|SD)$/i;
+  function stop(){
+    session?.controller.abort();
+    session=null;
+    activeSearch?.abort();
+  }
+  function isCurrent(s){
+    return session===s&&modal.open&&s.stage.isConnected&&!s.controller.signal.aborted;
+  }
+  function alternate(m,e){
+    if(!m.series&&free(m)){
+      return `<button class="textlink vs-alternate" data-play="${m.id}">${icon('play')}${attr(source(m))}</button>`;
+    }
+    const index=m.episodes?.findIndex(x=>e?x.s===e.s&&x.n===e.n:true)??-1;
+    if(index<0)return '';
+    const match=m.episodes[index];
+    const label=source(match)+(e?'':' · '+stamp(match));
+    return `<button class="textlink vs-alternate" data-show="${m.id}" data-ep="${index}">${icon('play')}${attr(label)}</button>`;
+  }
+  function next(m,e){
+    if(!e)return '';
+    const item=epList(m).find(x=>x.s===e.s&&x.n===e.n+1);
+    return item?launch(m,item,'Seuraava jakso'+icon('right'),'textlink next-ep','Seuraava jakso'):'';
+  }
+  function caption(m,e){
+    const extra=e&&epList(m).find(x=>x.s===e.s&&x.n===e.n);
+    return [label(m),e&&stamp(e),extra?.name].filter(Boolean).join(' · ');
+  }
+  function view(m,e){
+    return `<div class="watching inline-watch">
+      <h2 id="modal-title">${attr(caption(m,e))}</h2>
+      <div id="vs-stage" class="vs-stage" aria-busy="true">
+        <div class="vs-loading" role="status">${icon('film')}Tarkistetaan saatavuutta…</div>
+      </div>
+      <div class="between vs-bar">
+        <button class="textlink" data-return="${m.id}">${icon('left')}${m.series?'Sarjan tiedot':'Elokuvan tiedot'}</button>
+        <div class="vs-source"><strong>VidSrc</strong><span id="vs-quality"></span>${alternate(m,e)}</div>
+        ${next(m,e)}
+      </div>
+      <div class="vs-support"><p class="note" role="status" id="vs-message"></p>
+        <button class="textlink" data-identify="${m.id}"${epData(e)}>Vaihda tunniste</button>
+      </div>
+    </div>`;
+  }
+  function unavailable(s){
+    if(!isCurrent(s))return;
+    s.stage.setAttribute('aria-busy','false');
+    s.stage.innerHTML=`<div class="vs-unavailable"><h3>Videota ei löytynyt</h3>
+      <p>${s.e?'Tätä jaksoa':'Tätä nimikettä'} ei tällä hetkellä löydy VidSrc-palvelusta.</p>
+      <button class="btn" data-return="${s.m.id}">Muut katseluvaihtoehdot</button></div>`;
+    statusText($('#vs-message',modal),'Tarkista myös nimikkeen tunniste.');
+  }
+  async function check(s){
+    const url=s.src.replace('/embed/','/info/')+'.json';
+    try{
+      const response=await fetch(url,{
+        credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
+        signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(3500)])
+      });
+      const info=await response.json();
+      if(response.status===404&&info.status_code===404)return false;
+      if(!response.ok||info.status_code!==200)return null;
+      const expected=s.e?'episode':s.m.series?'tv':'movie';
+      if(info.type!==expected||String(imdb(s.id)?info.imdb_id:info.tmdb_id)!==s.id)return null;
+      if(s.e&&(Number(info.episode)!==s.e.n||Number(info.season)!==s.e.s))return null;
+      return info;
+    }catch{return null}
+  }
+  function mount(s,info){
+    if(!isCurrent(s))return;
+    if(info===false){unavailable(s);return}
+    const frame=document.createElement('iframe');
+    const src=new URL(s.src);
+    src.searchParams.set('ds_lang','fi,en');
+    frame.title='VidSrc · '+$('#modal-title',modal).textContent;
+    frame.allow='autoplay; fullscreen; encrypted-media; picture-in-picture; camera \'none\'; microphone \'none\'; geolocation \'none\'; payment \'none\'; clipboard-read \'none\'; clipboard-write \'none\'';
+    frame.allowFullscreen=true;
+    frame.referrerPolicy='strict-origin-when-cross-origin';
+    frame.src=src.href;
+    s.frame=frame;
+    s.stage.replaceChildren(frame);
+    s.stage.setAttribute('aria-busy','false');
+    if(qualities.test(info?.quality))statusText($('#vs-quality',modal),info.quality);
+    const tip=$('.vs-alternate',modal)?'Jos toisto ei käynnisty, vaihda lähdettä yllä.':'Jos toisto ei käynnisty, katso muut vaihtoehdot nimikkeen tiedoista.';
+    statusText($('#vs-message',modal),info?tip:'Saatavuutta ei voitu tarkistaa. Kokeile toistoa soittimesta.');
+    if(s.e)track(s.m,s.e);
+  }
+  function syncEpisode(s,e){
+    if(s.e?.s===e.s&&s.e.n===e.n)return;
+    s.e=e;
+    const title=caption(s.m,e);
+    $('#modal-title',modal).textContent=title;
+    s.frame.title='VidSrc · '+title;
+    const change=$('[data-identify]',modal);
+    change.dataset.season=e.s;
+    change.dataset.episode=e.n;
+    const bar=$('.vs-bar',modal);
+    $('.vs-alternate',bar)?.remove();
+    $('.next-ep',bar)?.remove();
+    $('.vs-source',bar).insertAdjacentHTML('beforeend',alternate(s.m,e));
+    bar.insertAdjacentHTML('beforeend',next(s.m,e));
+    statusText($('#vs-quality',bar),'');
+    track(s.m,e);
+  }
+  function playerEvent(event){
+    const s=session;
+    if(!s||!isCurrent(s)||!s.frame?.isConnected||event.origin!==origin||event.source!==s.frame.contentWindow)return;
+    const message=event.data;
+    if(message?.type==='MEDIA_NOT_FOUND'){unavailable(s);return}
+    if(message?.type!=='PLAYER_EVENT')return;
+    const data=message.data;
+    const info=data?.player_info;
+    if(!info||String(imdb(s.id)?info.imdb:info.tmdb)!==s.id)return;
+    if(data.player_status==='playing'){
+      statusText($('#vs-message',modal),'');
+      if(s.m.series&&number(info.season)&&number(info.episode)){
+        syncEpisode(s,{s:info.season,n:info.episode});
+      }
+    }
+  }
+  async function open(m,e=null){
+    if(!m)return;
+    const id=identifier(m);
+    if(!id)return identify(m,e);
+    const src=url(m,id,e);
+    dialog(view(m,e),'player');
+    modal.dataset.id=m.id;
+    const s={m,id,e,src,controller:new AbortController(),stage:$('#vs-stage',modal)};
+    session=s;
+    mount(s,await check(s));
   }
   async function search(m,q){
     activeSearch?.abort();
@@ -115,11 +243,7 @@ const vidPlayer=(()=>{
       const control=event.target.closest('button,a');
       if(!control)return;
       const d=control.dataset;
-      if(d.vs){
-        const m=byId(d.vs),ep=episode(d);
-        if(control.tagName==='A')track(m,ep);
-        else identify(m,ep);
-      }
+      if(d.vs)open(byId(d.vs),episode(d));
       else if(d.identify)identify(byId(d.identify),episode(d));
       else if(d.match){
         const {dataset}=control.closest('#vs-lookup');
@@ -133,10 +257,7 @@ const vidPlayer=(()=>{
       if(form.dataset.numbers){
         const m=byId(form.dataset.numbers);
         const ep=episode(Object.fromEntries(fields));
-        const id=identifier(m);
-        if(!id)return identify(m,ep);
-        track(m,ep);
-        window.open(url(m,id,ep),'_blank','noopener,noreferrer');
+        open(m,ep);
         return;
       }
       const root=form.closest('#vs-lookup');
@@ -145,7 +266,8 @@ const vidPlayer=(()=>{
       if(form.id==='vs-id')remember(m,fields.get('identifier').trim(),episode(root.dataset));
       if(form.id==='vs-query')search(m,fields.get('term').trim());
     });
-    modal.addEventListener('close',()=>activeSearch?.abort());
+    modal.addEventListener('close',stop);
+    window.addEventListener('message',playerEvent);
   }
-  return {init,identifier,button,episodeButton,picker,url};
+  return {init,stop,identifier,button,episodeButton,picker,url};
 })();

@@ -16,7 +16,7 @@ Open [localhost:8080](http://localhost:8080/). The website needs no build or API
 
 ## Use
 
-- Open any film or series and select **VidSrc**. The external player opens in a new tab when selected. Existing watch options remain available.
+- Select **Katso tässä** or **VidSrc** to open the player inside Kino. **Elokuvan tiedot** or **Sarjan tiedot** returns to the title. If the same film or episode has an original source like Yle Areena, you can switch to it under the player.
 - On a series, use the built-in episode picker or choose a specific episode from the guide. The season and episode fields in the series details also work when a guide cannot be loaded.
 - If a title has no known identifier, pick the right result by title and year or enter an IMDb title ID or numeric TMDB ID. **Vaihda tunniste** lets you fix a mismatch. Overrides are saved only in the current browser.
 
@@ -39,11 +39,13 @@ The 14 December 2026 snapshot contains 2,016 films including shorts and 1,583 se
 - Provider links reflect Finnish availability at the time of collection. Confirm availability and pricing through the title's [JustWatch Finland](https://www.justwatch.com/fi) link or the provider.
 - DM Sans is distributed under the [SIL Open Font License](OFL.txt).
 
-## Optional external player
+## Embedded player
 
 The VidSrc integration in [vidsrc.js](vidsrc.js) uses the documented movie, series and episode URL formats. [title-ids.js](title-ids.js) maps local identifiers to IMDb title IDs, matched using title, year, release type, runtime and provider metadata. Catalog keys beginning with tm, ts, fi, tv and bl are internal identifiers. They must never be treated as numeric TMDB IDs. Remote search can also supply IMDb IDs. A match does not establish that the video is available or licensed.
 
-Kino links directly to the player in a new tab with no opener or referrer. The external service may show ads, contact other domains or reject playback. The catalog does not load the player in an iframe. Only an explicit click opens VidSrc. The counts for the free collection exclude VidSrc.
+After a user selects VidSrc, Kino requests availability for that title or episode using the [provider’s documented information endpoint](https://vidsrc.sh/vidsrc/docs/). A confirmed missing title displays a message and a way back. If the information request times out, the player can still try to load. The app builds the iframe URL from a fixed origin and validated IDs. It requests Finnish subtitles first and English second when available. It checks both the origin and sender of player events. Closing or switching sources removes the frame and cancels pending requests.
+
+Kino does not open a new tab for playback. The embedded service controls playback, may display ads or pop-ups and can restrict content. Other explicitly marked provider links still open their own sites. No API key, account secret or video file is hosted in this repository. The original free collection counts exclude VidSrc.
 
 ## Publish
 
