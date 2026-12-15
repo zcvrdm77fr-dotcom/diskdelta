@@ -369,9 +369,13 @@ function resetNav(){
   options={};
   closeGenres();
   document.body.classList.remove('searching');
-  if(modal.open)modal.close();
+  // A shared title link opens details only. Starting playback takes a click.
+  const id=location.hash.match(/^#nimike\/((?:tt|tm|ts|bl|fi|tv)\d+)$/)?.[1];
+  const title=id&&byId(id);
+  if(modal.open&&!title)modal.close();
   window.scrollTo(0,0);
   render();
+  if(title)openMovie(title);
 }
 function focusSearch(){
   document.body.classList.add('searching');
@@ -476,7 +480,7 @@ function details(m){
       ${m.fi?'<div class="original">'+attr(m.title)+'</div>':''}${meta(m)}
       ${blurbs[m.id]?'<p class="plot">'+attr(blurbs[m.id])+'</p>':''}
       <div class="actions source-actions">${play}${vidPlayer.button(m)}${listButton(m)}</div>
-      <p class="note vs-info">VidSrc-soittimen ponnahdusikkunat ja siirtymät pois Kinosta on estetty. Soittimen sisällä voi näkyä mainoksia. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
+      <p class="note vs-info">VidSrc voi avata mainoksia tai ohjata toiselle sivulle. <button class="textlink" data-identify="${m.id}">Vaihda tunniste</button></p>
       ${vidPlayer.picker(m)}
       ${m.episodes?.length?episodeBlock:''}
       ${free(m)&&!m.series?'<div class="between credit"><strong>'+source(m)+'</strong>'+sourceLink(m)+'</div>':''}
@@ -585,11 +589,12 @@ function about(){
     <p>Verkkohaku ja jaksoluettelot käyttävät Cinemetaa. Kuvat ja arvosanat ovat peräisin Metahubista, TMDB:stä, JustWatchista, Yleltä, Finnasta ja Blender Studiolta. Kuvien ja elokuvien oikeudet kuuluvat niiden tekijöille ja oikeudenhaltijoille.</p>
     <p>Katselupaikkojen lähde on ${external('https://www.justwatch.com/fi','JustWatch Suomi')}. Suorat linkit on koottu 14.12.2026. Ajantasaisen tilanteen voit tarkistaa nimikkeen JustWatch-linkistä.</p>
     <h3>VidSrc</h3>
-    <p>VidSrc-soitin ladataan Kinon katseluikkunaan vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. Selain estää soitinta avaamasta uusia ikkunoita tai vaihtamasta Kinon osoitetta. Soitin voi silti näyttää mainoksia omassa ikkunassaan tai keskeyttää toiston. Jos näet ilmoituksen “Iframe Sandbox Detected”, kokeile toista lähdettä. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista.</p>
+    <p>VidSrc-soitin ladataan Kinon katseluikkunaan vain omasta valinnastasi. Se saa valitsemasi nimikkeen tunnisteen ja mahdolliset kausi- ja jaksotiedot. VidSrc voi avata ponnahdusikkunoita tai ohjata toiselle sivulle. Jos toisto ei käynnisty, palaa nimikkeen tietoihin ja kokeile toista katselupalvelua. Kinolla ei ole tietoa yksittäisten videoiden esitysoikeuksista.</p>
     <h3>Omat tiedot</h3><p>Oma lista, tunnistevalinnat, viimeksi avatut jaksot ja Blender-videoiden katselukohdat tallentuvat tähän selaimeen. Haku lähettää hakusanat Cinemetalle. Kuvien ja videoiden lataus yhdistää ulkoisiin palveluihin.</p></div>`);
 }
 $('#about').onclick=about;
 modal.addEventListener('close',()=>{
+  if(location.hash.startsWith('#nimike/'))history.replaceState(history.state,'','#koti');
   const playing=modal.classList.contains('player');
   $('video',modal)?.pause();
   modal.replaceChildren();

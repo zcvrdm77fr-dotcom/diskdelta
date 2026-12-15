@@ -22,6 +22,8 @@ Open [localhost:8080](http://localhost:8080/). The website needs no build or API
 
 ## Use
 
+Append `#nimike/<catalog-id>` to either URL to open an existing title. These links open the details and episode guide without loading the third-party player.
+
 - Select **Katso tässä** or **VidSrc** to open the player inside Kino. **Elokuvan tiedot** or **Sarjan tiedot** returns to the title. If the same film or episode has an original source like Yle Areena, you can switch to it under the player.
 - On a series, use the built-in episode picker or choose a specific episode from the guide. The season and episode fields in the series details also work when a guide cannot be loaded.
 - If a title has no known identifier, pick the right result by title and year or enter an IMDb title ID or numeric TMDB ID. **Vaihda tunniste** lets you fix a mismatch. Overrides are saved only in the current browser.
@@ -51,7 +53,7 @@ The VidSrc integration in [vidsrc.js](vidsrc.js) uses the documented movie, seri
 
 After a user selects VidSrc, Kino requests availability for that title or episode using the [provider’s documented information endpoint](https://vidsrc.sh/vidsrc/docs/). A confirmed missing title displays a message and a way back. If the information request times out, the player can still try to load. The app builds the iframe URL from a fixed origin and validated IDs. It requests Finnish subtitles first and English second when available. It checks both the origin and sender of player events. Closing or switching sources removes the frame and cancels pending requests.
 
-Kino does not open a new tab for playback. Both editions sandbox VidSrc before loading it. The player cannot open pop-ups or navigate the top window. It can still show ads or navigate within its own frame. If the provider refuses sandboxed playback, choose another available source from the title details. Kino never retries without the sandbox. Other explicitly marked provider links still open their own sites. No API key, account secret or video file is hosted in this repository. The original free collection counts exclude VidSrc.
+Both editions load VidSrc in a standard cross-origin iframe when selected. The provider rejects sandboxed frames, so its player can display ads, open pop-ups or navigate away after interaction. Kino warns viewers before playback and denies camera, microphone, location, payment and clipboard permissions. Maxfast omits Kino’s FastFishin redirect, but third-party players have their own behavior. Other explicitly marked provider links still open their own sites. No API key, account secret or video file is hosted in this repository. The original free collection counts exclude VidSrc.
 
 ## Publish
 
