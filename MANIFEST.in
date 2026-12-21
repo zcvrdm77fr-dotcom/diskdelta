@@ -1,0 +1,4 @@
+include test_diskdelta.py
+include docs/*.svg
+include packaging/arch/PKGBUILD
+include packaging/systemd/diskdelta.*

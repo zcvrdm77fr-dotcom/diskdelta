@@ -1,0 +1,9 @@
+[Unit]
+Description=Save a diskdelta snapshot of the home directory
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/diskdelta snapshot %h
+Nice=15
+IOSchedulingClass=idle
+UMask=0077

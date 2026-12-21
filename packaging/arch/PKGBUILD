@@ -1,0 +1,29 @@
+pkgname=diskdelta-git
+pkgver=r1
+pkgrel=1
+pkgdesc='Compare Linux disk usage snapshots and find where space went'
+arch=('any')
+url='https://github.com/zcvrdm77fr-dotcom/diskdelta'
+license=('0BSD')
+depends=('python')
+makedepends=('git')
+provides=('diskdelta')
+conflicts=('diskdelta')
+source=("diskdelta::git+${url}.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd diskdelta
+    printf "r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+check() {
+    cd diskdelta
+    python -m unittest -v
+}
+
+package() {
+    cd diskdelta
+    install -Dm755 diskdelta "$pkgdir/usr/bin/diskdelta"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
