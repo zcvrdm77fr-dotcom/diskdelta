@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 @contextmanager
@@ -31,7 +31,7 @@ def directory_entries(path, device, inode):
         os.close(fd)
 
 
-def measure(root, store, excludes=(), file_visitor=None):
+def measure(root, store, excludes=(), file_visitor=None, *, files_only=False, progress=None):
     excluded = {"/proc", "/sys", "/dev", "/run", str(store)}
     if any(str(p) in excluded for p in (root, *root.parents)):
         raise ValueError(f"excluded scan root: {root!s}")
@@ -54,12 +54,18 @@ def measure(root, store, excludes=(), file_visitor=None):
     linked_files = set()
     gaps = set()
     mounts = set()
+    count = 0
     while pending:
+        if progress:
+            progress(len(seen_dirs) - len(pending), count)
         folder, inode = pending.pop()
         children = []
         try:
             with directory_entries(folder, info.st_dev, inode) as entries:
                 for entry in entries:
+                    count += 1
+                    if progress and count % 1024 == 0:
+                        progress(len(seen_dirs) - len(pending), count)
                     if ignored and os.path.join(folder, entry.name) in ignored:
                         continue
                     try:
@@ -82,9 +88,9 @@ def measure(root, store, excludes=(), file_visitor=None):
                             continue
                         linked_files.add(item.st_ino)
                     blocks = item.st_blocks * 512
-                    if file_visitor is None:
+                    if not files_only:
                         sizes[folder] += blocks
-                    elif stat.S_ISREG(item.st_mode):
+                    if file_visitor and stat.S_ISREG(item.st_mode):
                         file_visitor(folder, entry.name, blocks)
         except OSError:
             if folder == root:
@@ -94,11 +100,11 @@ def measure(root, store, excludes=(), file_visitor=None):
         for path, child_inode, blocks in sorted(children):
             if child_inode not in seen_dirs:
                 seen_dirs.add(child_inode)
-                if file_visitor is None:
+                if not files_only:
                     sizes[path] = blocks
                 pending.append((path, child_inode))
 
-    if file_visitor is not None:
+    if files_only:
         return {"root": root, "gaps": sorted(gaps), "excluded": sorted(ignored)}
 
     for folder in reversed(sizes):
@@ -573,7 +579,7 @@ def browse(comp, args):
         raise ValueError(f"terminal unavailable: {exc}") from None
 
 
-def demo(args):
+def sample_comparison():
     # Synthetic direct sizes. Build inclusive totals just like a real walk.
     root = "/home/demo"
     example = [
@@ -596,22 +602,27 @@ def demo(args):
         return {"sizes": dict(sizes), "root": root, "gaps": [], "mounts": [],
                 "free": 80000000000 - sizes[root]}
 
-    report(Comparison(sample(0), sample(1), ["demo: Monday", "demo: Friday"]), args)
+    return Comparison(sample(0), sample(1), ["demo: Monday", "demo: Friday"])
 
 
-def largest(args, store):
+def largest_collector(limit, minimum=0):
     heap = []
 
     def collect(folder, name, size):
-        if size < args.minimum or (len(heap) == args.top and size < heap[0][0]):
+        if size < minimum or (len(heap) == limit and size < heap[0][0]):
             return
         entry = size, os.path.join(folder, name)
-        if len(heap) < args.top:
+        if len(heap) < limit:
             heapq.heappush(heap, entry)
         else:
             heapq.heappushpop(heap, entry)
 
-    data = measure(args.root.resolve(), store, args.exclude, collect)
+    return heap, collect
+
+
+def largest(args, store):
+    heap, collect = largest_collector(args.top, args.minimum)
+    data = measure(args.root.resolve(), store, args.exclude, collect, files_only=True)
     skipped(data["gaps"])
     rows = sorted(heap, reverse=True)
     if args.json:
@@ -625,6 +636,22 @@ def largest(args, store):
             print(f"{human(size):>11}  {display(path)}")
 
 
+def record(db, name, data, compare_previous=False):
+    raw = json.dumps(data, separators=(",", ":"))
+    previous = None
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if compare_previous:
+                previous = db.execute(
+                    "SELECT name, data FROM snapshots WHERE root = ? ORDER BY rowid DESC LIMIT 1",
+                    (os.fsencode(data["root"]),)).fetchone()
+            db.execute("INSERT INTO snapshots (name, data, root) VALUES (?, ?, ?)",
+                       (name, raw, os.fsencode(data["root"])))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"snapshot already exists: {name!r}") from None
+    return previous
+
 
 def save(db, store, args):
     name = args.name if args.name is not None else datetime.now(timezone.utc).isoformat()
@@ -634,20 +661,7 @@ def save(db, store, args):
         raise ValueError(f"snapshot already exists: {name!r}")
     root = args.root.resolve()
     data = measure(root, store, args.exclude)
-    raw = json.dumps(data, separators=(",", ":"))
-    previous = None
-    try:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            if args.command == "check":
-                previous = db.execute(
-                    "SELECT name, data FROM snapshots WHERE root = ? ORDER BY rowid DESC LIMIT 1",
-                    (os.fsencode(root),)).fetchone()
-            db.execute("INSERT INTO snapshots (name, data, root) VALUES (?, ?, ?)",
-                       (name, raw, os.fsencode(root)))
-    except sqlite3.IntegrityError:
-        raise ValueError(f"snapshot already exists: {name!r}") from None
-    del raw
+    previous = record(db, name, data, args.command == "check")
     if previous:
         older, payload = previous
         baseline = decode(payload, older)
@@ -752,6 +766,10 @@ def arguments():
         description="Find where your disk space went. Try 'diskdelta demo' for a sample report.")
     parser.add_argument("-V", "--version", action="version", version=f"diskdelta {VERSION}")
     modes = parser.add_subparsers(dest="command", required=True)
+    ui = modes.add_parser("ui", help="open the graphical disk usage app")
+    ui.add_argument("root", nargs="?", type=Path, default=Path.home(), help="initial folder (default: home)")
+    ui.add_argument("--demo", action="store_true", help="start with sample data")
+    ui.add_argument("--lang", choices=("fi", "en"), help="override the system language")
     check = modes.add_parser("check", help="save a scan and show changes since the last scan of this root",
                              description="Save and compare. Defaults to direct sizes and both directions.")
     add_report(check, "direct", "both")
@@ -817,13 +835,22 @@ def list_scans(db, as_json):
 def main():
     args = arguments()
     if args.command == "demo":
-        return demo(args)
+        return report(sample_comparison(), args)
     if args.command == "compare" and len(args.names) == 2 and all("/" in name for name in args.names):
         old, new = (load(None, name) for name in args.names)
         return report(Comparison(old, new, args.names), args)
 
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     store = Path(os.environ.get("DISKDELTA_DIR") or state / "diskdelta").expanduser().resolve()
+    if args.command == "ui":
+        if not any(os.getenv(key) for key in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")):
+            raise ValueError("ui needs a graphical desktop. Try 'diskdelta demo --tui' over SSH.")
+        try:
+            from diskdelta_ui import launch
+        except ImportError as exc:
+            raise ValueError("desktop support unavailable. Install diskdelta-git or the [ui] extra "
+                             f"and keep diskdelta_ui.py alongside the script ({exc}).") from None
+        return launch(sys.modules[__name__], store, args)
     database = store / "snapshots.db"
     if args.command == "largest":
         return largest(args, store)

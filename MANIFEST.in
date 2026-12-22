@@ -2,3 +2,5 @@ include test_diskdelta.py
 include docs/*.svg
 include packaging/arch/PKGBUILD
 include packaging/systemd/diskdelta.*
+include packaging/desktop/diskdelta.*
+include test_desktop.py

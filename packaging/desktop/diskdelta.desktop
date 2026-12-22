@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Diskdelta
+GenericName=Disk usage analyzer
+GenericName[fi]=Levytilan analysointi
+Comment=Explore disk usage, large files and folder changes
+Comment[fi]=Tutki levytilan käyttöä, suuria tiedostoja ja kansioiden muutoksia
+Exec=diskdelta ui
+TryExec=diskdelta
+Icon=diskdelta
+Terminal=false
+StartupNotify=false
+Categories=System;Filesystem;
+Keywords=storage;space;size;disk;files;
+Keywords[fi]=levytila;tallennustila;koko;levy;tiedostot;

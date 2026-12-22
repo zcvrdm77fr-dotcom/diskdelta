@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "diskdelta"
-version = "2.0.0"
+version = "2.1.0"
 description = "Compare Linux disk usage snapshots and find which directories grew or shrank."
 readme = "README.md"
 requires-python = ">=3.8"
@@ -19,10 +19,13 @@ classifiers = [
     "Topic :: Utilities",
 ]
 
+[project.optional-dependencies]
+ui = ["PySide6-Essentials>=6.5"]
+
 [project.urls]
 Source = "https://github.com/zcvrdm77fr-dotcom/diskdelta"
 Issues = "https://github.com/zcvrdm77fr-dotcom/diskdelta/issues"
 
 [tool.setuptools]
-py-modules = []
+py-modules = ["diskdelta_ui"]
 script-files = ["diskdelta"]

@@ -1,0 +1,17 @@
+pkgbase = diskdelta-git
+	pkgdesc = Explore Linux disk space changes and large files with a Qt desktop app and CLI
+	pkgver = r1
+	pkgrel = 1
+	url = https://github.com/zcvrdm77fr-dotcom/diskdelta
+	arch = any
+	license = 0BSD
+	checkdepends = desktop-file-utils
+	makedepends = git
+	depends = python
+	depends = pyside6
+	provides = diskdelta
+	conflicts = diskdelta
+	source = diskdelta::git+https://github.com/zcvrdm77fr-dotcom/diskdelta.git
+	sha256sums = SKIP
+
+pkgname = diskdelta-git

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Diskdelta</title>
+  <rect x="4" y="4" width="120" height="120" rx="31" fill="#54e1bf"/>
+  <path d="M25 94L64 25L103 94Z M60 65L77 94" stroke-linecap="round" stroke-linejoin="round" stroke-width="9" stroke="#0e2928" fill="none"/>
+</svg>

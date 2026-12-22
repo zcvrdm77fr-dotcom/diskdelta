@@ -1,12 +1,13 @@
 pkgname=diskdelta-git
 pkgver=r1
 pkgrel=1
-pkgdesc='Compare Linux disk usage snapshots and find where space went'
+pkgdesc='Explore Linux disk space changes and large files with a Qt desktop app and CLI'
 arch=('any')
 url='https://github.com/zcvrdm77fr-dotcom/diskdelta'
 license=('0BSD')
-depends=('python')
+depends=('python' 'pyside6')
 makedepends=('git')
+checkdepends=('desktop-file-utils')
 provides=('diskdelta')
 conflicts=('diskdelta')
 source=("diskdelta::git+${url}.git")
@@ -19,11 +20,17 @@ pkgver() {
 
 check() {
     cd diskdelta
-    python -m unittest -v
+    desktop-file-validate packaging/desktop/diskdelta.desktop
+    QT_QPA_PLATFORM=offscreen python -m unittest -v
 }
 
 package() {
     cd diskdelta
-    install -Dm755 diskdelta "$pkgdir/usr/bin/diskdelta"
+    install -Dm755 diskdelta "$pkgdir/usr/lib/diskdelta/diskdelta"
+    install -Dm644 diskdelta_ui.py "$pkgdir/usr/lib/diskdelta/diskdelta_ui.py"
+    install -d "$pkgdir/usr/bin"
+    ln -s ../lib/diskdelta/diskdelta "$pkgdir/usr/bin/diskdelta"
+    install -Dm644 packaging/desktop/diskdelta.desktop "$pkgdir/usr/share/applications/diskdelta.desktop"
+    install -Dm644 packaging/desktop/diskdelta.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/diskdelta.svg"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
