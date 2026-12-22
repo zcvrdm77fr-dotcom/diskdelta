@@ -7,16 +7,18 @@ cp -a /source/. /home/builder/upstream
 chown -R builder:builder /home/builder/upstream
 cd /home/builder
 runuser -u builder -- bash -e <<'BUILD'
-git clone --bare upstream local.git
-git --git-dir=local.git update-ref refs/heads/tested "$(git -C upstream rev-parse HEAD)"
-git --git-dir=local.git symbolic-ref HEAD refs/heads/tested
-git config --global url."file:///home/builder/local.git".insteadOf https://github.com/zcvrdm77fr-dotcom/diskdelta.git
+git init -q --bare -b main local.git
+git -C upstream push /home/builder/local.git HEAD:refs/heads/main
 mkdir package
 cd package
 cp ../upstream/packaging/arch/PKGBUILD .
 makepkg --printsrcinfo > .SRCINFO
 diff -u ../upstream/packaging/arch/.SRCINFO .SRCINFO
+# Point the test build at the exact PR merge candidate instead of released main.
+sed -i 's|^source=.*|source=("diskdelta::git+file:///home/builder/local.git")|' PKGBUILD
 makepkg --cleanbuild --clean --noconfirm
+grep -q "g$(git -C ../upstream rev-parse --short HEAD)" PKGBUILD
+sed -i "s|^source=.*|$(grep '^source=' ../upstream/packaging/arch/PKGBUILD)|" PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
 BUILD
 pacman -U --noconfirm package/*.pkg.tar.zst

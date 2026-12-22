@@ -1,5 +1,4 @@
 """Optional Qt desktop for diskdelta. The CLI never imports Qt until 'ui'."""
-import heapq
 import io
 import os
 import shutil
@@ -7,6 +6,7 @@ import sqlite3
 import time
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,6 +77,7 @@ ICONS = {
 }
 
 
+@lru_cache(maxsize=64)
 def icon(kind, color=DIM):
     image = G.QPixmap(64, 64)
     image.fill(Qt.GlobalColor.transparent)
@@ -274,6 +275,8 @@ class Job(C.QThread):
 
     def work(self):
         core, root = self.core, self.root
+        if not root.is_dir():
+            raise ValueError(f"Folder unavailable: {root}")
         disk = shutil.disk_usage(root)
         capacity = disk.total, disk.free
         path = self.store / "snapshots.db"
@@ -301,8 +304,8 @@ def short_date(name):
         return name if name.isprintable() else ascii(name)
 
 
-def folder_rows(core, data):
-    root, sizes = data["root"], data["sizes"]
+def folder_rows(data, root):
+    sizes = data["sizes"]
     rows = [(os.path.basename(p), size, p) for p, size in sizes.items()
             if p != root and os.path.dirname(p) == root]
     own = sizes[root] - sum(size for _, size, _ in rows)
@@ -316,6 +319,7 @@ class Window(W.QMainWindow):
         super().__init__()
         self.core, self.store, self.root = core, store, root
         self.lang = lang or ("fi" if C.QLocale.system().name().startswith("fi") else "en")
+        self.branch = None
         self.job = self.group = self.files = self.comparison = self.newest = None
         self.disk = (0, 0)
         self.history = []
@@ -407,6 +411,8 @@ class Window(W.QMainWindow):
         main.addWidget(self.notice)
         self.notice.hide()
         tools = flow()
+        self.up = button(t("‹  Up", "‹  Ylös"), self.up_folder, "link")
+        tools.addWidget(self.up)
         self.heading = label("", "section")
         tools.addWidget(self.heading)
         self.back = button(t("‹  Groups", "‹  Ryhmät"), self.reset_group, "link")
@@ -458,12 +464,14 @@ class Window(W.QMainWindow):
         self.status.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
         bottom.addWidget(self.status, 1)
         self.copy = button(t("Copy path", "Kopioi polku"), self.copy_path)
+        self.inspect = button(t("Explore", "Tutki"), self.inspect_folder)
         self.action = button("", self.activate)
+        bottom.addWidget(self.inspect)
         bottom.addWidget(self.copy)
         bottom.addWidget(self.action)
         main.addLayout(bottom)
         self.table.itemSelectionChanged.connect(self.selection)
-        self.table.itemActivated.connect(self.activate)
+        self.table.itemActivated.connect(self.enter_row)
         self.search.textChanged.connect(self.populate)
         self.view.currentIndexChanged.connect(self.refresh_rows)
         self.direction.currentIndexChanged.connect(self.refresh_rows)
@@ -515,7 +523,7 @@ class Window(W.QMainWindow):
             self.history, self.newest, self.comparison, self.files, self.disk = [], None, None, None, (0, 0)
         if baseline:
             self.page = 1
-        self.group = None
+        self.branch = self.group = None
         self.refresh()
         self.job = Job(self.core, self.store, self.root, scan, baseline)
         self.job.finished.connect(self.finished)
@@ -546,7 +554,7 @@ class Window(W.QMainWindow):
             self.apply(job.result)
         else:
             self.refresh()
-            self.status.setText(self.t("Scan cancelled", "Mittaus peruttu"))
+            self.status.setText(self.t("Scan cancelled", "Mittaus peruttu") if not job.error else "")
             if job.error:
                 self.notice.setText(self.core.display(job.error))
                 self.notice.show()
@@ -560,6 +568,7 @@ class Window(W.QMainWindow):
             event.accept()
 
     def apply(self, result):
+        self.branch = None
         self.history, self.newest, self.comparison, files, self.disk = result
         if files is not None:
             self.files = files
@@ -582,7 +591,11 @@ class Window(W.QMainWindow):
             self.scan.setText(t("Exit demo", "Poistu demosta") if self.demo else t("Scan now", "Mittaa nyt"))
             self.scan.setIcon(icon("scan", "#123a32"))
         self.try_demo.setText(t("My folders", "Omat kansiot") if self.demo else t("Try demo", "Kokeile demoa"))
-        self.location_text = t("Sample data   /   /home/demo", "Esimerkkidata   /   /home/demo") if self.demo else self.core.display(str(self.root))
+        prefix = "Demo   ·   " if self.demo else ""
+        folder = self.newest["root"] if self.newest else str(self.root)
+        if self.page == 0 and self.branch:
+            folder = self.branch
+        self.location_text = prefix + self.core.display(folder)
         self.location.setToolTip(self.location_text)
         self.fit_location()
         human = self.core.human
@@ -621,6 +634,23 @@ class Window(W.QMainWindow):
         super().resizeEvent(event)
         self.fit_location()
 
+    def enter_row(self):
+        if self.inspect.isVisible():
+            self.inspect_folder()
+        else:
+            self.activate()
+
+    def inspect_folder(self):
+        if self.page == 0 and self.newest and self.selected() and not self.job:
+            self.branch = self.selected()[3]
+            self.refresh()
+
+    def up_folder(self):
+        if self.branch:
+            parent = os.path.dirname(self.branch)
+            self.branch = None if parent == self.newest["root"] else parent
+            self.refresh()
+
     def reset_group(self):
         self.group = None
         self.refresh()
@@ -628,6 +658,7 @@ class Window(W.QMainWindow):
     def refresh_rows(self):
         t, core = self.t, self.core
         compare = self.page == 1
+        self.up.setVisible(self.page == 0 and self.branch is not None)
         self.back.setVisible(compare and self.group is not None)
         self.view.setVisible(compare and self.group is None)
         self.direction.setVisible(compare)
@@ -643,7 +674,7 @@ class Window(W.QMainWindow):
         self.view_key = "apps" if self.groups else "direct"
         self.sign = ("both", "growth", "shrink")[self.direction.currentIndex()]
         if self.page == 0 and self.newest:
-            for title, size, path in folder_rows(core, self.newest):
+            for title, size, path in folder_rows(self.newest, self.branch or self.newest["root"]):
                 self.rows.append((title or t("Files in this folder", "Kansion omat tiedostot"), size, None, path))
             self.empty = (t("Empty folder", "Tyhjä kansio"), t("No allocated files found.", "Tiedostoja ei löytynyt."))
         elif compare:
@@ -709,7 +740,8 @@ class Window(W.QMainWindow):
                 tone = GROW if value > 0 else MINT
             last = self.core.human(after) if after is not None else "—"
             if self.page == 0:
-                last = f"{value / max(1, self.history[0][1]):.1%}"
+                parent_size = self.newest["sizes"][self.branch or self.newest["root"]]
+                last = f"{value / max(1, parent_size):.1%}"
             amount = self.core.signed(value) if self.page == 1 else self.core.human(value)
             item = W.QTreeWidgetItem([self.core.display(title), "", amount, last])
             item.setData(1, Qt.ItemDataRole.UserRole, (tone, abs(value)/maximum))
@@ -733,6 +765,8 @@ class Window(W.QMainWindow):
     def selection(self):
         t = self.t
         selected = self.selected()
+        self.inspect.setVisible(bool(selected and self.newest and self.page == 0
+                                     and selected[3] != (self.branch or self.newest["root"])))
         self.copy.setVisible(bool(selected) and not self.groups and self.page != 3)
         self.action.setVisible(bool(selected))
         self.action.setText(t("Inspect", "Tutki") if self.groups else
@@ -802,6 +836,13 @@ def launch(core, store, args):
     app.setApplicationName("diskdelta")
     app.setDesktopFileName("diskdelta")
     app.setStyle("Fusion")
+    palette = app.palette()
+    roles = G.QPalette.ColorRole
+    for role, color in [(roles.Window, "#141c29"), (roles.WindowText, INK), (roles.Base, "#161f2e"),
+                        (roles.AlternateBase, "#192434"), (roles.Button, "#202e42"), (roles.ButtonText, INK),
+                        (roles.Text, INK), (roles.Highlight, "#245551"), (roles.HighlightedText, INK)]:
+        palette.setColor(role, G.QColor(color))
+    app.setPalette(palette)
     window = Window(core, store, args.root.expanduser().resolve(), args.lang, args.demo)
     window.show()
     if hasattr(app, "exec"):

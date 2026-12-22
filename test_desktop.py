@@ -84,6 +84,15 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(w.action.isEnabled())
         self.assertFalse(self.store.exists())
 
+    def test_browse_and_back_without_rescanning(self):
+        w = self.w
+        w.inspect.click()
+        self.assertEqual(w.branch, "/home/demo/.local")
+        self.assertEqual(w.selected()[0], "share")
+        w.up.click()
+        self.assertIsNone(w.branch)
+        self.assertFalse(self.store.exists())
+
     def test_real_scan_history_and_cli_share_data(self):
         w = self.w
         w.try_demo.click()
