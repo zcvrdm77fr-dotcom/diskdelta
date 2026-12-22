@@ -3,12 +3,18 @@ import argparse
 import heapq
 import json
 import os
+import re
+import shutil
 import sqlite3
 import stat
 import sys
+from collections import defaultdict
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+VERSION = "2.1.0"
 
 
 @contextmanager
@@ -25,10 +31,18 @@ def directory_entries(path, device, inode):
         os.close(fd)
 
 
-def measure(root, store):
+def measure(root, store, excludes=(), file_visitor=None, *, files_only=False, progress=None):
     excluded = {"/proc", "/sys", "/dev", "/run", str(store)}
     if any(str(p) in excluded for p in (root, *root.parents)):
         raise ValueError(f"excluded scan root: {root!s}")
+    # Exclusions are literal paths, relative to the scan root.
+    ignored = set()
+    for value in excludes:
+        path = os.path.abspath(root / value)
+        if path == str(root) or os.path.commonpath((str(root), path)) != str(root):
+            raise ValueError(f"exclude must be inside the scan root: {value!r}")
+        ignored.add(path)
+    excluded.update(ignored)
     root = str(root)
     info = os.stat(root)
     if not stat.S_ISDIR(info.st_mode):
@@ -40,12 +54,20 @@ def measure(root, store):
     linked_files = set()
     gaps = set()
     mounts = set()
+    count = 0
     while pending:
+        if progress:
+            progress(len(seen_dirs) - len(pending), count)
         folder, inode = pending.pop()
         children = []
         try:
             with directory_entries(folder, info.st_dev, inode) as entries:
                 for entry in entries:
+                    count += 1
+                    if progress and count % 1024 == 0:
+                        progress(len(seen_dirs) - len(pending), count)
+                    if ignored and os.path.join(folder, entry.name) in ignored:
+                        continue
                     try:
                         item = entry.stat(follow_symlinks=False)
                     except OSError:
@@ -65,7 +87,11 @@ def measure(root, store):
                         if item.st_ino in linked_files:
                             continue
                         linked_files.add(item.st_ino)
-                    sizes[folder] += item.st_blocks * 512
+                    blocks = item.st_blocks * 512
+                    if not files_only:
+                        sizes[folder] += blocks
+                    if file_visitor and stat.S_ISREG(item.st_mode):
+                        file_visitor(folder, entry.name, blocks)
         except OSError:
             if folder == root:
                 raise
@@ -74,15 +100,22 @@ def measure(root, store):
         for path, child_inode, blocks in sorted(children):
             if child_inode not in seen_dirs:
                 seen_dirs.add(child_inode)
-                sizes[path] = blocks
+                if not files_only:
+                    sizes[path] = blocks
                 pending.append((path, child_inode))
+
+    if files_only:
+        return {"root": root, "gaps": sorted(gaps), "excluded": sorted(ignored)}
 
     for folder in reversed(sizes):
         if folder != root:
             sizes[os.path.dirname(folder)] += sizes[folder]
     fs = os.statvfs(root)
-    return {"root": root, "sizes": sizes, "gaps": sorted(gaps),
-            "mounts": sorted(mounts), "free": max(0, fs.f_bavail) * fs.f_frsize}
+    return {
+        "root": root, "sizes": sizes, "gaps": sorted(gaps), "mounts": sorted(mounts),
+        "excluded": sorted(ignored), "free": max(0, fs.f_bavail) * fs.f_frsize,
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
 
 
 def human(n):
@@ -115,62 +148,30 @@ def directory_sizes(snapshot, direct):
     return own
 
 
-def compare(old, new, names, limit, direct):
-    if old["root"] != new["root"]:
-        raise ValueError(f"different scan roots: {old['root']!r} and {new['root']!r}")
-    before = directory_sizes(old, direct)
-    after = directory_sizes(new, direct)
-    gaps = set(old["gaps"]) | set(new["gaps"])
-    mounts = set()
-    if "mounts" in old and "mounts" in new:
-        mounts = set(old["mounts"]) ^ set(new["mounts"])
-    unknown = {Path(p) for p in gaps | mounts}
-    partial = unknown | {parent for p in unknown for parent in p.parents}
-
-    def growers():
-        for path, size in after.items():
-            delta = size - before.get(path, 0)
-            if delta > 0:
-                if unknown:
-                    p = Path(path)
-                    if p in partial or any(parent in unknown for parent in p.parents):
-                        continue
-                yield -delta, path, size
-
-    print(f"{names[0]!r} -> {names[1]!r}")
-    if "free" in old and "free" in new:
-        change = new["free"] - old["free"]
-        sign = "-" if change < 0 else "+" if change > 0 else ""
-        print(f"Free on filesystem: {human(old['free'])} -> {human(new['free'])} ({sign}{human(abs(change))})")
-    rows = heapq.nsmallest(limit, growers())
-    if rows:
-        print(f"{'DELTA':>11}  {'CURRENT':>11}  PATH")
-        for neg_delta, path, size in rows:
-            print(f"{'+' + human(-neg_delta):>11}  {human(size):>11}  {display(path)}")
-    else:
-        print("No growth in comparable directories.")
-    skipped(gaps)
-    if mounts:
-        print(f"Mount layout changed at {len(mounts)} path(s). Affected totals omitted.", file=sys.stderr)
-
-
 def decode(raw, name):
     try:
         data = json.loads(raw)
         root, sizes, gaps = data["root"], data["sizes"], data["gaps"]
         if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(sizes, dict):
             raise ValueError
+        if os.path.normpath(root) != root or "\0" in root:
+            raise ValueError
         if root not in sizes or any(type(n) is not int or n < 0 for n in sizes.values()):
             raise ValueError
         for path in sizes:
-            if path != root and (os.path.dirname(path) not in sizes or not path.startswith(root.rstrip("/") + "/")):
+            if path == root:
+                continue
+            if (os.path.dirname(path) not in sizes or not path.startswith(root.rstrip("/") + "/")
+                    or os.path.normpath(path) != path or "\0" in path):
                 raise ValueError
-        for paths in (gaps, data.get("mounts", [])):
+        if "created" in data and not isinstance(data["created"], str):
+            raise ValueError
+        for paths in (gaps, data.get("mounts", []), data.get("excluded", [])):
             if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
                 raise ValueError
         if "free" in data and (type(data["free"]) is not int or data["free"] < 0):
             raise ValueError
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise ValueError(f"invalid diskdelta snapshot: {name!r}") from None
     return data
 
@@ -232,70 +233,661 @@ def pair(db, names, root):
     return names[::-1]
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Find where disk usage grew.")
+def amount(text):
+    match = re.fullmatch(r"(\d+)\s*([kmgtp]?)(i?)(b?)", text.lower())
+    if not match or (match[3] and not match[2]):
+        raise argparse.ArgumentTypeError("use bytes or a size such as 500MB or 2GiB")
+    power = " kmgtp".index(match[2] or " ")
+    return int(match[1]) * (1024 if match[3] else 1000) ** power
+
+
+def positive(text):
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return n
+
+
+def signed(value):
+    return ("+" if value > 0 else "-" if value < 0 else "") + human(abs(value))
+
+
+# First match wins. Each directory's own blocks go into one bucket only.
+BUCKETS = (
+    ("/steamapps/shadercache/", "Steam shaders"),
+    ("/steamapps/compatdata/", "Steam Proton"),
+    ("/steamapps/common/", "Steam games"),
+    ("/steamapps/downloading/", "Steam downloads"),
+    ("/steamapps/", "Steam other"),
+    ("/var/lib/docker/", "Docker"),
+    ("/.local/share/docker/", "Docker"),
+    ("/containers/storage/", "Container storage"),
+    ("/.var/app/", "Flatpak apps"),
+    ("/share/flatpak/", "Flatpak"),
+    ("/var/lib/flatpak/", "Flatpak"),
+    ("/var/cache/pacman/pkg/", "Pacman cache"),
+    ("/var/cache/apt/archives/", "APT cache"),
+    ("/var/log/journal/", "System journal"),
+    ("/.cache/pip/", "pip cache"),
+    ("/.cache/uv/", "uv cache"),
+    ("/.npm/", "npm cache"),
+    ("/node_modules/", "Node modules"),
+    ("/.cache/", "User cache"),
+    ("/downloads/", "Downloads"),
+    ("/.local/share/trash/", "Trash"),
+)
+
+
+def category(path):
+    key = path.lower() + "/"
+    for marker, label in BUCKETS:
+        if marker in key:
+            return label
+    return "Other"
+
+
+class Comparison:
+    def __init__(self, old, new, names):
+        if old["root"] != new["root"]:
+            raise ValueError(f"different scan roots: {old['root']!r} and {new['root']!r}")
+        self.root = old["root"]
+        self.old, self.new, self.names = old, new, names
+        self.gaps = set(old["gaps"]) | set(new["gaps"])
+        self.mounts = set()
+        if "mounts" in old and "mounts" in new:
+            self.mounts = set(old["mounts"]) ^ set(new["mounts"])
+        self.ignored = set(old.get("excluded", [])) ^ set(new.get("excluded", []))
+        self.unknown = self.gaps | self.mounts | self.ignored
+        self.partial = {str(p) for path in self.unknown for p in Path(path).parents}
+
+    def comparable(self, path):
+        if not self.unknown:
+            return True
+        if path in self.partial or path in self.unknown:
+            return False
+        return not any(str(p) in self.unknown for p in Path(path).parents)
+
+    def totals(self, view, group=None):
+        before = directory_sizes(self.old, view != "tree")
+        after = directory_sizes(self.new, view != "tree")
+        buckets = defaultdict(lambda: [0, 0])
+        for path in all_paths(before, after):
+            if not self.comparable(path):
+                continue
+            left, right = before.get(path, 0), after.get(path, 0)
+            if view == "apps":
+                bucket = buckets[category(path)]
+                bucket[0] += left
+                bucket[1] += right
+            elif group is None or group == category(path):
+                yield path, left, right
+        for label, (left, right) in buckets.items():
+            yield label, left, right
+
+    def rows(self, view, direction, minimum=0, group=None):
+        for label, left, right in self.totals(view, group):
+            delta = right - left
+            if not delta or abs(delta) < minimum:
+                continue
+            if (direction == "growth" and delta < 0) or (direction == "shrink" and delta > 0):
+                continue
+            yield label, delta, right
+
+    def warnings(self):
+        skipped(self.gaps)
+        for what, paths in (("Mount layout", self.mounts), ("Exclusions", self.ignored)):
+            if paths:
+                print(f"{what} changed at {len(paths)} path(s). Affected totals omitted.", file=sys.stderr)
+
+    def summary(self):
+        parts = []
+        if "free" in self.old and "free" in self.new:
+            left, right = self.old["free"], self.new["free"]
+            parts.append(f"Free on filesystem: {human(left)} -> {human(right)} ({signed(right-left)})")
+        if self.comparable(self.root):
+            change = self.new["sizes"][self.root] - self.old["sizes"][self.root]
+            parts.append(f"Scanned change: {signed(change)}")
+        else:
+            parts.append("Partial scan. Affected totals omitted.")
+        return "  |  ".join(parts)
+
+
+def all_paths(before, after):
+    yield from after
+    yield from (path for path in before if path not in after)
+
+
+def rank(row):
+    return -abs(row[1]), row[0]
+
+
+def report(comp, args):
+    comp.warnings()
+    if args.tui:
+        browse(comp, args)
+        return
+    rows = heapq.nsmallest(args.top, comp.rows(args.view, args.direction, args.minimum), key=rank)
+    if args.html:
+        return html_report(comp, args, rows)
+    if args.json:
+        field = "group" if args.view == "apps" else "path"
+        print(json.dumps({
+            "root": comp.root, "before": comp.names[0], "after": comp.names[1],
+            "free_before": comp.old.get("free"), "free_after": comp.new.get("free"),
+            "partial": bool(comp.unknown), "skipped": sorted(comp.gaps),
+            "mount_changes": sorted(comp.mounts), "exclusion_changes": sorted(comp.ignored),
+            "excluded": comp.new.get("excluded", []), "view": args.view,
+            "rows": [{field: label, "delta": delta, "current": size, "previous": size - delta}
+                     for label, delta, size in rows],
+        }))
+        return
+    print(f"{comp.names[0]!r} -> {comp.names[1]!r}")
+    print(comp.summary())
+    if not rows:
+        noun = {"growth": "growth", "shrink": "shrinkage", "both": "change"}[args.direction]
+        print(f"No {noun} in comparable directories matching the filters.")
+        return
+    label = "GROUP (path estimate)" if args.view == "apps" else "PATH"
+    terminal = sys.stdout.isatty() and shutil.get_terminal_size().columns >= 75
+    color = terminal and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
+    print(f"{'DELTA':>11}  {'CURRENT':>11}  " + (" " * 14 if terminal else "") + label)
+    for name, delta, size in rows:
+        prefix = f"{signed(delta):>11}  {human(size):>11}  "
+        if terminal:
+            width = max(1, round(12 * abs(delta) / abs(rows[0][1])))
+            prefix += ("#" * width).ljust(14)
+        if color:
+            tone = 33 if delta > 0 else 36
+            prefix = f"\033[{tone}m{prefix}\033[0m"
+        print(prefix + display(name))
+
+
+def html_report(comp, args, rows):
+    """Emit a single offline document. Treat every filename as untrusted text."""
+    from html import escape
+
+    view = {"apps": "App estimates", "direct": "Direct changes", "tree": "Tree totals"}[args.view]
+    direction = {"both": "Gains and losses", "growth": "Growth only", "shrink": "Losses only"}[args.direction]
+    free = human(comp.new["free"]) if "free" in comp.new else "Unknown"
+    if comp.comparable(comp.root):
+        change = signed(comp.new["sizes"][comp.root] - comp.old["sizes"][comp.root])
+    else:
+        change = "Partial"
+    print("""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Disk usage changes | diskdelta</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10171e;color:#eef3f6;font:16px/1.45 system-ui,sans-serif}
+main{width:min(980px,94%);margin:auto;padding:28px 12px}
+header,section,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #35404b;padding-bottom:16px;font:15px monospace;color:#b1bfcb}
+strong{font:bold 23px monospace;color:#fff;letter-spacing:-1px}
+strong:before{content:'Δ';background:#6ae3d2;color:#111a21;padding:1px 6px;border-radius:6px;margin-right:10px}
+section{margin:26px 0;align-items:flex-end}
+h1{font-size:clamp(25px,4vw,36px);line-height:1.15;letter-spacing:-1px;margin:0 0 7px}
+small,footer,aside{color:#b1bfcb;font-size:14px}
+aside{display:flex;gap:28px}
+b{display:block;color:white;font:600 21px/1.4 monospace}
+article{border:1px solid #36434d;border-radius:12px;background:#17212b;overflow:hidden}
+.row{display:grid;grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) 108px 109px;
+gap:20px;align-items:center;padding:15px 20px;font:16px monospace;overflow-wrap:anywhere}
+.row+.row{border-top:1px solid #2b3741}
+.row:first-child{color:#aabaca;font:600 12px system-ui;letter-spacing:1px;text-transform:uppercase;background:#1f2c37}
+span:nth-child(n+3){text-align:right}
+.track{height:9px;background:#2c3b47;border-radius:2px}
+i{display:block;height:100%;border-radius:2px;background:currentColor;min-width:2px}
+.up{color:#ffbc74}.down{color:#6ae3d2}
+footer{padding-top:16px;font-size:13px}
+.bad{padding:10px;background:#452f25}
+@media(max-width:680px){
+main{padding:20px 4px}.row{grid-template-columns:minmax(0,1fr) 78px 80px;gap:6px;padding:12px 9px;font-size:13px}
+.row:first-child{font-size:10px}.row span:nth-child(2){display:none}
+.row .track:nth-child(2){display:block;grid-column:1/-1;grid-row:2;height:4px}
+aside{width:100%;justify-content:space-between}header{font-size:12px}}
+</style></head><body><main>""")
+    left, right = (escape(display(name)) for name in comp.names)
+    print(f"<header><strong>diskdelta</strong><span>{left} &rarr; {right}</span></header>")
+    print(f"<section><div><h1>{view}</h1><small>{direction} · Ranked by absolute change</small></div>"
+          f"<aside><div>Scanned change<b>{change}</b></div><div>Free on disk<b>{free}</b></div></aside></section>")
+    if comp.unknown:
+        print('<p class="bad">Incomplete comparison. Affected paths and parent totals are omitted.</p>')
+    label = "Group" if args.view == "apps" else "Directory"
+    print(f'<article><div class="row"><span>{label}</span><span>Magnitude</span>'
+          '<span>Change</span><span>Current</span></div>')
+    if not rows:
+        print('<p style="padding:0 20px">No matching changes.</p>')
+    for name, delta, size in rows:
+        width = abs(delta) / abs(rows[0][1]) * 100
+        tone = "up" if delta > 0 else "down"
+        print(f'<div class="row"><span>{escape(display(name))}</span>'
+              f'<span aria-hidden="true" class="track {tone}"><i style="width:{width:.3f}%"></i></span>'
+              f'<span class="{tone}">{signed(delta)}</span><span>{human(size)}</span></div>')
+    note = {"apps": "Groups are estimated from directory paths.",
+            "tree": "Parents include child directories. Do not add rows together.",
+            "direct": "Each row counts only the directory’s own allocation."}[args.view]
+    print(f"</article><footer>{note}<span>Allocated space · Decimal units</span></footer></main></body></html>")
+
+
+def require_terminal():
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or os.getenv("TERM") in (None, "", "dumb"):
+        raise ValueError("--tui needs an interactive terminal. Omit --tui for plain output.")
+
+
+def browse(comp, args):
+    try:
+        import curses
+    except ImportError:
+        raise ValueError("this Python lacks curses. Omit --tui for plain output.") from None
+
+    def screen(win):
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        colors = curses.has_colors() and "NO_COLOR" not in os.environ
+        if colors:
+            curses.start_color()
+            try:
+                curses.use_default_colors()
+                background = -1
+            except curses.error:
+                background = curses.COLOR_BLACK
+            for index, tone in enumerate((curses.COLOR_CYAN, curses.COLOR_YELLOW), 1):
+                curses.init_pair(index, tone, background)
+
+        def put(y, line, style=0):
+            try:
+                win.addnstr(y, 0, line, width - 1, style)
+            except curses.error:
+                pass  # A wide glyph or resize may consume the last cell.
+
+        view, direction = args.view, args.direction
+        group = None
+        index = offset = 0
+        refresh = True
+        while True:
+            if refresh:
+                rows = sorted(comp.rows(view, direction, args.minimum, group), key=rank)
+                index = offset = 0
+                refresh = False
+            height, width = win.getmaxyx()
+            win.erase()
+            count = max(1, height - 8)
+            start = index // count * count
+            if height < 10 or width < 52:
+                put(0, "Resize to at least 52 x 10, or press q.")
+            else:
+                title = group or {"tree": "Tree totals", "direct": "Folders", "apps": "App estimates"}[view]
+                put(0, f" diskdelta   /   {title}   /   {direction}   [{index + bool(rows)}/{len(rows)}]",
+                    curses.A_REVERSE | curses.A_BOLD)
+                put(1, f" {comp.names[0]!r} -> {comp.names[1]!r}")
+                summary = comp.summary().split("  |  ")
+                put(2, " " + "   ".join(reversed(summary)), curses.A_BOLD)
+                put(3, "       DELTA      CURRENT                 " + ("GROUP" if view == "apps" else "PATH"),
+                    curses.A_DIM)
+                if not rows:
+                    put(4, " No matching changes. Press g to change filter.")
+                for j, (name, delta, size) in enumerate(rows[start:start + count], start):
+                    bar = "#" * max(1, round(12 * abs(delta) / abs(rows[0][1])))
+                    label = display(name if view == "apps" else os.path.relpath(name, comp.root))
+                    style = curses.color_pair(2 if delta > 0 else 1) if colors else 0
+                    if j == index:
+                        style |= curses.A_REVERSE | curses.A_BOLD
+                    line = f" {signed(delta):>11}  {human(size):>11}  {bar:<12}  {label[offset:]}"
+                    put(4 + j - start, line, style)
+                if rows:
+                    name, delta, size = rows[index]
+                    put(height - 4, " " + display(name)[offset:], curses.A_BOLD)
+                    put(height - 3, f" {human(size - delta)} -> {human(size)}   ({signed(delta)})")
+                hint = "Enter folders" if view == "apps" else "a groups"
+                put(height - 2, f" {hint}   d direct   t tree   g filter")
+                put(height - 1, " j/k move   h/l pan   Esc back   q quit", curses.A_REVERSE)
+            win.refresh()
+            key = win.getch()
+            if key in (ord("q"), ord("Q")):
+                break
+            if key in (27, curses.KEY_BACKSPACE, 127):
+                if not group:
+                    break
+                view, group, refresh = "apps", None, True
+            elif key in (10, 13, curses.KEY_ENTER) and view == "apps" and rows:
+                view, group, refresh = "direct", rows[index][0], True
+            elif key in (ord("a"), ord("d"), ord("t")):
+                view = {"a": "apps", "d": "direct", "t": "tree"}[chr(key)]
+                group, refresh = None, True
+            elif key == ord("g"):
+                direction = {"both": "growth", "growth": "shrink", "shrink": "both"}[direction]
+                refresh = True
+            elif key in (ord("h"), curses.KEY_LEFT):
+                offset = max(0, offset - 10)
+            elif key in (ord("l"), curses.KEY_RIGHT) and rows:
+                offset = min(max(0, len(display(rows[index][0])) - 1), offset + 10)
+            elif rows:
+                step = {ord("j"): 1, ord("k"): -1, curses.KEY_DOWN: 1, curses.KEY_UP: -1,
+                        curses.KEY_NPAGE: count, curses.KEY_PPAGE: -count,
+                        curses.KEY_HOME: -len(rows), curses.KEY_END: len(rows)}.get(key, 0)
+                index = max(0, min(len(rows) - 1, index + step))
+                if step:
+                    offset = 0
+
+    try:
+        curses.wrapper(screen)
+    except curses.error as exc:
+        raise ValueError(f"terminal unavailable: {exc}") from None
+
+
+def sample_comparison():
+    # Synthetic direct sizes. Build inclusive totals just like a real walk.
+    root = "/home/demo"
+    example = [
+        (".local/share/Steam/steamapps/common/Lighthouse", 32000, 41700),
+        (".local/share/Steam/steamapps/shadercache/410", 180, 1760),
+        (".cache/pip", 1200, 140),
+        ("Downloads", 4600, 2300),
+        ("code/site/node_modules", 12, 482),
+        ("code/api/node_modules", 0, 265),
+        (".local/share/Trash/files", 74, 0),
+    ]
+
+    def sample(which):
+        sizes = defaultdict(int)
+        for name, *values in example:
+            path = os.path.join(root, name)
+            while path != os.path.dirname(root):
+                sizes[path] += values[which] * 1000000
+                path = os.path.dirname(path)
+        return {"sizes": dict(sizes), "root": root, "gaps": [], "mounts": [],
+                "free": 80000000000 - sizes[root]}
+
+    return Comparison(sample(0), sample(1), ["demo: Monday", "demo: Friday"])
+
+
+def largest_collector(limit, minimum=0):
+    heap = []
+
+    def collect(folder, name, size):
+        if size < minimum or (len(heap) == limit and size < heap[0][0]):
+            return
+        entry = size, os.path.join(folder, name)
+        if len(heap) < limit:
+            heapq.heappush(heap, entry)
+        else:
+            heapq.heappushpop(heap, entry)
+
+    return heap, collect
+
+
+def largest(args, store):
+    heap, collect = largest_collector(args.top, args.minimum)
+    data = measure(args.root.resolve(), store, args.exclude, collect, files_only=True)
+    skipped(data["gaps"])
+    rows = sorted(heap, reverse=True)
+    if args.json:
+        print(json.dumps({"root": data["root"], "skipped": data["gaps"], "excluded": data["excluded"],
+                          "rows": [{"path": path, "size": size} for size, path in rows]}))
+    elif not rows:
+        print("No matching regular files.")
+    else:
+        print(f"{'ALLOCATED':>11}  PATH")
+        for size, path in rows:
+            print(f"{human(size):>11}  {display(path)}")
+
+
+def record(db, name, data, compare_previous=False):
+    raw = json.dumps(data, separators=(",", ":"))
+    previous = None
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if compare_previous:
+                previous = db.execute(
+                    "SELECT name, data FROM snapshots WHERE root = ? ORDER BY rowid DESC LIMIT 1",
+                    (os.fsencode(data["root"]),)).fetchone()
+            db.execute("INSERT INTO snapshots (name, data, root) VALUES (?, ?, ?)",
+                       (name, raw, os.fsencode(data["root"])))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"snapshot already exists: {name!r}") from None
+    return previous
+
+
+def save(db, store, args):
+    name = args.name if args.name is not None else datetime.now(timezone.utc).isoformat()
+    if not name.strip() or "/" in name:
+        raise ValueError("snapshot names must be nonempty and cannot contain '/'")
+    if db.execute("SELECT 1 FROM snapshots WHERE name = ?", (name,)).fetchone():
+        raise ValueError(f"snapshot already exists: {name!r}")
+    root = args.root.resolve()
+    data = measure(root, store, args.exclude)
+    previous = record(db, name, data, args.command == "check")
+    if previous:
+        older, payload = previous
+        baseline = decode(payload, older)
+        del previous, payload
+        report(Comparison(baseline, data, [older, name]), args)
+    else:
+        skipped(data["gaps"])
+        if args.json:
+            print(json.dumps({"after": name, "before": None, "root": data["root"],
+                              "directories": len(data["sizes"]), "skipped": data["gaps"],
+                              "partial": bool(data["gaps"]), "free_after": data["free"],
+                              "excluded": data["excluded"], "rows": []}))
+        else:
+            print(f"Saved {name!r} ({len(data['sizes'])} directories, {display(data['root'])})")
+            if args.command == "check":
+                print("Baseline saved. Run the same check after something changes.")
+
+
+def history(db, args):
+    root = str(args.root.resolve())
+    query = "SELECT name, data FROM snapshots WHERE root = ? ORDER BY rowid DESC LIMIT ?"
+    rows = []
+    for name, raw in db.execute(query, (os.fsencode(root), args.top)):
+        data = decode(raw, name)
+        rows.append({"name": name, "created": data.get("created"), "free": data.get("free"),
+                     "size": data["sizes"][root], "skipped": len(data["gaps"]),
+                     "excluded": data.get("excluded", [])})
+    if args.json:
+        print(json.dumps({"root": root, "rows": rows}))
+    elif rows:
+        print(f"History for {display(root)} (newest first)")
+        print(f"{'UTC':19}  {'SCANNED':>11}  {'FREE':>11}  {'GAPS':>5}  NAME")
+        for row in rows:
+            stamp = display(row["created"] or "-")[:19]
+            free = human(row["free"]) if row["free"] is not None else "-"
+            print(f"{stamp:19}  {human(row['size']):>11}  {free:>11}  {row['skipped']:>5}  {display(row['name'])}")
+    else:
+        print(f"No snapshots for {display(root)}.")
+
+
+def prune(db, args):
+    root = args.root.resolve()
+    with db:
+        if args.apply:
+            db.execute("BEGIN IMMEDIATE")
+        names = db.execute(
+            "SELECT name FROM snapshots WHERE root = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?",
+            (os.fsencode(root), args.keep)).fetchall()
+        if args.apply:
+            db.executemany("DELETE FROM snapshots WHERE name = ?", names)
+    action = "Removed" if args.apply else "Would remove"
+    print(f"{action} {len(names)} snapshot(s) of {display(str(root))}.")
+    for name, in names:
+        print("  " + display(name))
+    if names and not args.apply:
+        print("Preview only. Repeat with --apply to remove these snapshots from the catalog.")
+
+
+def add_root(parser, required=False):
+    if required:
+        parser.add_argument("root", type=Path, help="directory whose history to manage")
+    else:
+        parser.add_argument("root", nargs="?", type=Path, default=Path("."),
+                            help="directory (default: current directory)")
+
+
+def add_limit(parser):
+    parser.add_argument("-n", "--top", type=positive, help="maximum printed rows (default: 20)")
+
+
+def add_output(parser, tui=False, html=False):
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="machine-readable JSON with byte counts")
+    if html:
+        output.add_argument("--html", action="store_true", help="print a standalone HTML report to stdout")
+    if tui:
+        output.add_argument("--tui", action="store_true", help="browse all matching rows in a terminal")
+
+
+def add_report(parser, view, direction, html=False):
+    add_output(parser, tui=True, html=html)
+    parser.set_defaults(html=False)
+    add_limit(parser)
+    modes = parser.add_mutually_exclusive_group()
+    for flag, value, help_text in [
+        ("--tree", "tree", "include subdirectories in each total"),
+        ("--direct", "direct", "show only space held directly in each folder"),
+        ("--by-app", "apps", "group by common application paths (estimates)"),
+    ]:
+        modes.add_argument(flag, dest="view", action="store_const", const=value, help=help_text)
+    signs = parser.add_mutually_exclusive_group()
+    for flag, value in [("--all", "both"), ("--growth", "growth"), ("--shrunk", "shrink")]:
+        signs.add_argument(flag, dest="direction", action="store_const", const=value,
+                           help={"both": "show gains and losses", "growth": "show only growth",
+                                 "shrink": "show losses and removals"}[value])
+    parser.add_argument("--min-change", type=amount, dest="minimum", help="minimum absolute change, e.g. 50MiB")
+    parser.set_defaults(default_view=view, default_direction=direction)
+
+
+def arguments():
+    parser = argparse.ArgumentParser(
+        description="Find where your disk space went. Try 'diskdelta demo' for a sample report.")
+    parser.add_argument("-V", "--version", action="version", version=f"diskdelta {VERSION}")
     modes = parser.add_subparsers(dest="command", required=True)
+    ui = modes.add_parser("ui", help="open the graphical disk usage app")
+    ui.add_argument("root", nargs="?", type=Path, default=Path.home(), help="initial folder (default: home)")
+    ui.add_argument("--demo", action="store_true", help="start with sample data")
+    ui.add_argument("--lang", choices=("fi", "en"), help="override the system language")
+    check = modes.add_parser("check", help="save a scan and show changes since the last scan of this root",
+                             description="Save and compare. Defaults to direct sizes and both directions.")
+    add_report(check, "direct", "both")
+    big = modes.add_parser("largest", help="find large files now without saving history")
+    add_output(big)
+    add_limit(big)
+    big.add_argument("--min-size", type=amount, dest="minimum", help="minimum allocation, e.g. 1GB")
     snap = modes.add_parser("snapshot", help="save a directory measurement")
-    snap.add_argument("root", nargs="?", type=Path, default=Path("."), help="directory to scan (default: current directory)")
-    snap.add_argument("--name", help="snapshot name (default: UTC timestamp)")
-    diff = modes.add_parser("compare", help="show the directories that grew")
+    add_output(snap)
+    for scan in (snap, check, big):
+        add_root(scan)
+        scan.add_argument("--exclude", action="append", default=[], metavar="PATH",
+                          help="skip a literal path under the scan root (repeatable)")
+        if scan is not big:
+            scan.add_argument("--name", help="unique snapshot name (default: UTC timestamp)")
+    diff = modes.add_parser("compare", help="compare two scans without scanning again",
+                            description="Compare saved scans. Defaults to tree totals and growth only.")
     diff.add_argument("names", nargs="*", metavar="NAME", help="baseline and optional later snapshot")
-    diff.add_argument("-n", "--top", type=int, default=20, help="maximum rows (default: 20)")
-    diff.add_argument("--direct", action="store_true", help="count only space directly in each directory")
     diff.add_argument("--root", type=Path, help="compare the latest pair for this directory")
     diff.add_argument("--list", action="store_true", help="list saved names and roots, newest first")
+    add_report(diff, "tree", "growth", html=True)
+    hist = modes.add_parser("history", help="show scanned totals and filesystem free space over time")
+    add_root(hist)
+    add_limit(hist)
+    add_output(hist)
+    clean = modes.add_parser("prune", help="preview removal of older snapshots for one root")
+    add_root(clean, required=True)
+    clean.add_argument("--keep", type=positive, required=True, help="number of newest snapshots to retain")
+    clean.add_argument("--apply", action="store_true", help="delete older snapshot records after reviewing preview")
+    example = modes.add_parser("demo", help="explore sample data without scanning or saving")
+    add_report(example, "apps", "both", html=True)
     args = parser.parse_args()
+    if args.command == "compare":
+        if len(args.names) > 2 or (args.root and args.names):
+            parser.error("compare accepts up to two names or --root")
+        if args.list and any([args.names, args.root, args.view, args.direction, args.tui, args.html,
+                              args.minimum is not None, args.top]):
+            parser.error("use --list separately or with --json")
+    if getattr(args, "tui", False):
+        if args.top:
+            parser.error("--tui shows all matching rows. Omit --top.")
+        require_terminal()
+    if hasattr(args, "default_view"):
+        args.view = args.view or args.default_view
+        args.direction = args.direction or args.default_direction
+    args.top = getattr(args, "top", None) or 20
+    args.minimum = getattr(args, "minimum", None) or 0
+    return args
+
+
+def list_scans(db, as_json):
+    rows = [] if db is None else db.execute("SELECT name, root FROM snapshots ORDER BY rowid DESC")
+    if as_json:
+        print(json.dumps([{"name": name, "root": os.fsdecode(root)} for name, root in rows]))
+    elif db is None:
+        print('No saved snapshots. Start with: diskdelta snapshot "$HOME"')
+    else:
+        print(f"{'NAME':24}  ROOT")
+        for name, root in rows:
+            print(f"{display(name):24}  {display(os.fsdecode(root))}")
+
+
+def main():
+    args = arguments()
+    if args.command == "demo":
+        return report(sample_comparison(), args)
+    if args.command == "compare" and len(args.names) == 2 and all("/" in name for name in args.names):
+        old, new = (load(None, name) for name in args.names)
+        return report(Comparison(old, new, args.names), args)
+
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     store = Path(os.environ.get("DISKDELTA_DIR") or state / "diskdelta").expanduser().resolve()
+    if args.command == "ui":
+        if not any(os.getenv(key) for key in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")):
+            raise ValueError("ui needs a graphical desktop. Try 'diskdelta demo --tui' over SSH.")
+        try:
+            from diskdelta_ui import launch
+        except ImportError as exc:
+            raise ValueError("desktop support unavailable. Install diskdelta-git or the [ui] extra "
+                             f"and keep diskdelta_ui.py alongside the script ({exc}).") from None
+        return launch(sys.modules[__name__], store, args)
     database = store / "snapshots.db"
-
-    if args.command == "compare":
-        if args.top < 1 or len(args.names) > 2:
-            parser.error("compare accepts at most two names and --top must be positive")
-        if (args.root and args.names) or (args.list and (args.names or args.direct or args.root)):
-            parser.error("use names, --root, or --list separately")
-        if len(args.names) == 2 and all("/" in name for name in args.names):
-            old, new = (load(None, name) for name in args.names)
-            compare(old, new, args.names, args.top, args.direct)
-            return
-        if not database.exists():
-            message = 'No saved snapshots. Start with: diskdelta snapshot "$HOME"'
-            if args.list:
-                print(message)
-                return
-            raise ValueError(message)
-    else:
+    if args.command == "largest":
+        return largest(args, store)
+    if args.command in ("snapshot", "check"):
         store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not database.exists():
+        if args.command == "compare" and args.list:
+            return list_scans(None, args.json)
+        if args.command == "history" and args.json:
+            print(json.dumps({"root": str(args.root.resolve()), "rows": []}))
+            return
+        raise ValueError('No saved snapshots. Start with: diskdelta check "$HOME"')
 
     with closing(sqlite3.connect(database, timeout=15)) as db:
         open_catalog(db)
-        if args.command == "snapshot":
-            name = args.name if args.name is not None else datetime.now(timezone.utc).isoformat()
-            if not name.strip() or "/" in name:
-                parser.error("snapshot names must be nonempty and cannot contain '/'")
-            if db.execute("SELECT 1 FROM snapshots WHERE name = ?", (name,)).fetchone():
-                raise ValueError(f"snapshot already exists: {name!r}")
-            data = measure(args.root.resolve(), store)
-            try:
-                with db:
-                    db.execute("INSERT INTO snapshots (name, data, root) VALUES (?, ?, ?)",
-                               (name, json.dumps(data, separators=(",", ":")), os.fsencode(data["root"])))
-            except sqlite3.IntegrityError:
-                raise ValueError(f"snapshot already exists: {name!r}") from None
-            print(f"Saved {name!r} ({len(data['sizes'])} directories, {display(data['root'])})")
-            skipped(data["gaps"])
+        if args.command in ("snapshot", "check"):
+            save(db, store, args)
+        elif args.command == "history":
+            history(db, args)
+        elif args.command == "prune":
+            prune(db, args)
         elif args.list:
-            print(f"{'NAME':24}  ROOT")
-            for name, root in db.execute("SELECT name, root FROM snapshots ORDER BY rowid DESC"):
-                print(f"{display(name):24}  {display(os.fsdecode(root))}")
+            list_scans(db, args.json)
         else:
-            names = pair(db, args.names, args.root)
-            old, new = (load(db, name) for name in names)
-            compare(old, new, names, args.top, args.direct)
+            with db:
+                db.execute("BEGIN")
+                names = pair(db, args.names, args.root)
+                old, new = (load(db, name) for name in names)
+            report(Comparison(old, new, names), args)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        sys.exit(1)
+    except (OSError, sqlite3.Error, ValueError, RuntimeError, OverflowError) as error:
         sys.exit(f"diskdelta: {error}")

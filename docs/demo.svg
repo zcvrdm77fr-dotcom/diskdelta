@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="498" viewBox="0 0 1030 498" role="img" aria-labelledby="title desc">
+  <title id="title">diskdelta sample report for Monday to Friday</title>
+  <desc id="desc">The largest increase was 9.7 GB in Steam games. Downloads shrank by 2.3 GB. The bars show absolute changes from the built-in demo.</desc>
+  <rect width="1030" height="498" rx="18" fill="#10171e"/>
+  <g font-family="DejaVu Sans Mono, monospace" fill="#edf2f7" font-size="20">
+    <g transform="translate(36 29)">
+      <rect width="38" height="38" rx="8" fill="#6ae3d2"/>
+      <path d="M8 29 L19 7 L30 29 Z M14 25 H24 L19 15 Z" fill="#10171e" fill-rule="evenodd"/>
+    </g>
+    <text x="88" y="56" font-size="28" font-weight="bold">diskdelta</text>
+    <text x="993" y="54" text-anchor="end" fill="#adbdc9" font-size="18">demo  /  Monday → Friday</text>
+    <path d="M36 88 H994" stroke="#35404b"/>
+    <text x="36" y="131" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="26">Where did the space go?</text>
+    <text x="994" y="131" text-anchor="end" font-size="20" fill="#b9c9d7">Net <tspan fill="#ffbc74" font-weight="bold">+8.6 GB</tspan>   Free <tspan fill="#edf2f7">33.4 GB</tspan></text>
+    <rect x="36" y="157" width="958" height="302" rx="11" fill="#17212b" stroke="#36434d"/>
+    <g fill="#aabaca" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="14" letter-spacing="1">
+      <text x="57" y="185">APP ESTIMATE</text>
+      <text x="298" y="185">MAGNITUDE</text>
+      <text x="795" y="185" text-anchor="end">CHANGE</text>
+      <text x="970" y="185" text-anchor="end">CURRENT</text>
+    </g>
+    <g transform="translate(0 200)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">Steam games</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="312.00" height="11" rx="2" fill="#ffbc74"/>
+      <text x="795" y="28" fill="#ffbc74" text-anchor="end">+9.7 GB</text>
+      <text x="970" y="28" text-anchor="end">41.7 GB</text>
+    </g>
+    <g transform="translate(0 243)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">Downloads</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="73.98" height="11" rx="2" fill="#6ae3d2"/>
+      <text x="795" y="28" fill="#6ae3d2" text-anchor="end">−2.3 GB</text>
+      <text x="970" y="28" text-anchor="end">2.3 GB</text>
+    </g>
+    <g transform="translate(0 286)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">Steam shaders</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="50.82" height="11" rx="2" fill="#ffbc74"/>
+      <text x="795" y="28" fill="#ffbc74" text-anchor="end">+1.6 GB</text>
+      <text x="970" y="28" text-anchor="end">1.8 GB</text>
+    </g>
+    <g transform="translate(0 329)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">pip cache</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="34.09" height="11" rx="2" fill="#6ae3d2"/>
+      <text x="795" y="28" fill="#6ae3d2" text-anchor="end">−1.1 GB</text>
+      <text x="970" y="28" text-anchor="end">140.0 MB</text>
+    </g>
+    <g transform="translate(0 372)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">Node modules</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="23.64" height="11" rx="2" fill="#ffbc74"/>
+      <text x="795" y="28" fill="#ffbc74" text-anchor="end">+735.0 MB</text>
+      <text x="970" y="28" text-anchor="end">747.0 MB</text>
+    </g>
+    <g transform="translate(0 415)">
+      <path d="M36 0 H994" stroke="#2b3741"/>
+      <text x="57" y="28">Trash</text>
+      <rect x="298" y="16" width="312" height="11" rx="3" fill="#2c3b47"/>
+      <rect x="298" y="16" width="2.38" height="11" rx="2" fill="#6ae3d2"/>
+      <text x="795" y="28" fill="#6ae3d2" text-anchor="end">−74.0 MB</text>
+      <text x="970" y="28" text-anchor="end">0 B</text>
+    </g>
+  </g>
+</svg>

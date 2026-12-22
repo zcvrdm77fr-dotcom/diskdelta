@@ -11,7 +11,7 @@ from pathlib import Path
 CLI = Path(__file__).resolve().with_name("diskdelta")
 
 
-class DiskdeltaTest(unittest.TestCase):
+class CliCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -34,6 +34,11 @@ class DiskdeltaTest(unittest.TestCase):
     def snapshot(self, name, *args):
         return self.cli("snapshot", *args, "--name", name)
 
+    def report(self, *args):
+        return json.loads(self.cli(*args, "--json"))
+
+
+class DiskdeltaTest(CliCase):
     def test_interleaved_scans_and_single_baseline(self):
         other = self.work / "other"
         other.mkdir()
@@ -144,6 +149,139 @@ class DiskdeltaTest(unittest.TestCase):
         self.assertIn("already exists", "".join(r.stderr for r in results))
         self.assertIn("already exists", self.cli("snapshot", "/does-not-exist", "--name", "same", ok=False))
         self.assertIn("need two snapshots", self.cli("compare", ok=False))
+
+
+class ReportsTest(CliCase):
+    def test_check_picks_last_matching_root_and_saves(self):
+        self.assertIsNone(self.report("check", "--name", "a")["before"])
+        other = self.work / "other"
+        other.mkdir()
+        self.snapshot("unrelated", other)
+        folder = self.root / "build"
+        folder.mkdir()
+        (folder / "test").write_bytes(os.urandom(16384))
+        result = self.report("check", "--name", "b")
+        self.assertEqual((result["before"], result["after"], result["view"]), ("a", "b", "direct"))
+        self.assertIn(str(folder), [r["path"] for r in result["rows"]])
+        self.assertEqual(result, self.report("compare", "--all", "--direct"))
+        self.assertEqual(self.report("check", "--name", "c")["rows"], [])
+        self.assertEqual(self.report("history", "-n", "2")["rows"][1]["name"], "b")
+
+    def test_shrink_deleted_subtree_and_threshold(self):
+        folder = self.root / "old"
+        folder.mkdir()
+        file = folder / "data"
+        file.write_bytes(os.urandom(65536))
+        self.snapshot("old")
+        file.unlink()
+        folder.rmdir()
+        self.snapshot("new")
+        row = self.report("compare", "--direct", "--shrunk", "--min-change", "32KiB")["rows"][0]
+        self.assertEqual(row["path"], str(folder))
+        self.assertEqual(row["current"], 0)
+        self.assertEqual(row["previous"], -row["delta"])
+        self.assertLess(row["delta"], 0)
+        self.assertEqual(self.report("compare", "--direct")["rows"], [])
+        self.assertEqual(self.report("compare", "--all", "--min-change", "1GB")["rows"], [])
+
+    def test_demo_does_not_touch_disk_and_sorts_by_magnitude(self):
+        self.env["DISKDELTA_DIR"] = "/proc/not-used"
+        report = self.report("demo")
+        self.assertEqual([r["group"] for r in report["rows"][:2]], ["Steam games", "Downloads"])
+        self.assertEqual(report["free_before"] - report["free_after"], sum(r["delta"] for r in report["rows"]))
+        self.assertEqual(self.report("demo", "--shrunk", "-n", "1")["rows"][0]["delta"], -2300000000)
+        self.assertEqual(len(self.report("demo", "--direct", "--min-change", "470MB")["rows"]), 5)
+        self.assertEqual(len(self.report("demo", "--direct", "--min-change", "470MiB")["rows"]), 4)
+        self.assertIn("Steam shaders", self.cli("demo"))
+
+    def test_group_by_app_includes_unchanged_files_without_duplicate_totals(self):
+        first = self.root / "steamapps/shadercache/123"
+        second = self.root / "steamapps/shadercache/456"
+        first.mkdir(parents=True)
+        second.mkdir()
+        (first / "x").write_bytes(os.urandom(32768))
+        self.snapshot("a")
+        (second / "y").write_bytes(os.urandom(16384))
+        self.snapshot("b")
+        expected = sum(p.stat().st_blocks * 512 for p in (first.parent, first, second, first / "x", second / "y"))
+        row = self.report("compare", "--by-app")["rows"][0]
+        self.assertEqual(row["group"], "Steam shaders")
+        self.assertEqual(row["current"], expected)
+        self.assertEqual(row["delta"], (second / "y").stat().st_blocks * 512)
+
+    def test_exclusion_changes_do_not_invent_deletions_or_growth(self):
+        cache = self.root / ".cache"
+        cache.mkdir()
+        (cache / "file").write_bytes(os.urandom(16384))
+        other = self.root / "ok"
+        other.mkdir()
+        self.snapshot("all")
+        (other / "new").write_bytes(os.urandom(32768))
+        self.snapshot("some", "--exclude", ".cache")
+        for a, b in [("all", "some"), ("some", "all")]:
+            report = self.report("compare", a, b, "--all")
+            self.assertTrue(report["partial"])
+            self.assertEqual(report["exclusion_changes"], [str(cache)])
+            self.assertEqual([r["path"] for r in report["rows"]], [str(other)])
+        self.assertIn("inside", self.cli("snapshot", "--exclude", "../other", ok=False))
+
+    def test_largest_deduplicates_and_does_not_create_catalog(self):
+        file = self.root / "big"
+        file.write_bytes(os.urandom(32768))
+        os.link(file, self.root / "copy")
+        (self.root / "external").symlink_to(CLI)
+        (self.root / "tiny").write_bytes(b"test")
+        (self.root / "ignored").write_bytes(os.urandom(65536))
+        rows = self.report("largest", "--exclude", "ignored", "--min-size", "10kB")["rows"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["size"], file.stat().st_blocks * 512)
+        self.assertEqual(self.report("largest", "--top", "1")["rows"][0]["path"], str(self.root / "ignored"))
+        self.assertFalse(self.store.exists())
+
+    def test_prune_is_scoped_and_preview_is_read_only(self):
+        self.assertEqual(self.report("history")["rows"], [])
+        other = self.work / "other"
+        other.mkdir()
+        self.snapshot("first")
+        self.snapshot("other", other)
+        self.snapshot("second")
+        self.snapshot("third")
+        self.assertIn("Would remove 2", self.cli("prune", self.root, "--keep", "1"))
+        self.assertEqual(len(self.report("compare", "--list")), 4)
+        self.cli("prune", ".", "--keep", "0", "--apply", ok=False)
+        self.assertIn("Removed 2", self.cli("prune", ".", "--keep", "1", "--apply"))
+        self.assertEqual([r["name"] for r in self.report("compare", "--list")], ["third", "other"])
+        self.assertTrue(other.is_dir())
+
+    def test_html_escapes_paths_and_names(self):
+        self.snapshot("<script>alert(1)")
+        path = self.root / "<img src=x onerror=alert(1)>"
+        path.mkdir()
+        (path / "data").write_bytes(os.urandom(8192))
+        self.snapshot("next")
+        html = self.cli("compare", "--html")
+        self.assertIn("&lt;img", html)
+        self.assertNotIn("<img", html)
+        self.assertNotIn("<script>", html)
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("No matching", self.cli("demo", "--html", "--min-change", "1TB"))
+
+    def test_control_chars_and_non_utf8_paths(self):
+        self.snapshot("a")
+        bad = self.root / os.fsdecode(b"folder\n\x1b[0m\xff")
+        bad.mkdir()
+        (bad / "file").write_bytes(os.urandom(8192))
+        self.snapshot("b")
+        self.assertNotIn("\x1b", self.cli("compare"))
+        self.assertIn(str(bad), [r["path"] for r in self.report("compare")["rows"]])
+
+    def test_invalid_args_and_nonterminal(self):
+        for command in [("demo", "--min-change", "-4"), ("demo", "--min-change", "1zz"),
+                        ("largest", "-n", "0"), ("check", "--direct", "--by-app"),
+                        ("compare", "--list", "--all"), ("demo", "--json", "--html"),
+                        ("check", "--tui"), ("check", "--name", "a/b")]:
+            self.cli(*command, ok=False)
+        self.assertEqual(self.report("compare", "--list"), [])
 
 
 if __name__ == "__main__":

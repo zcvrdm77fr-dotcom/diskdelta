@@ -1,0 +1,47 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest -v
+      - run: bash -n packaging/arch/PKGBUILD
+      - name: Smoke test installed command
+        run: |
+          python -m pip install .
+          cd "$RUNNER_TEMP"
+          diskdelta --version
+          diskdelta demo --json | python -m json.tool
+  arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, test and install the Arch package and Qt launcher
+        run: |
+          mkdir -p "$RUNNER_TEMP/arch"
+          docker run --rm -v "$PWD:/source:ro" -v "$RUNNER_TEMP/arch:/out" archlinux:base-devel bash /source/packaging/arch/check-build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: diskdelta-arch
+          path: ${{ runner.temp }}/arch/
+          include-hidden-files: true
+          if-no-files-found: error
