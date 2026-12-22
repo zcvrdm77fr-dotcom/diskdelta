@@ -1,15 +1,64 @@
 # diskdelta
 
-**Which folders grew since yesterday?** Save two Linux disk usage scans and
-see what changed. A 100 GB games folder might be exactly the same size it was
-last week. A 3 GB build cache could be brand new.
+**Which folders grew since yesterday?** Explore disk usage on Linux and
+compare scans before and after a game update, build or cleanup. See the biggest
+files on the first scan. Track what changed on the second.
 
-One Python script. No background process required. No uploads. Works in a
-Linux terminal, over SSH, or in a Linux filesystem under WSL.
+[Desktop app](#desktop-app) · [Arch Linux & CachyOS](#arch-linux-and-cachyos) · [Terminal](#terminal) · [Daily snapshots](#optional-daily-scans-with-systemd)
 
-![Sample diskdelta comparison. Steam games grew by 9.7 GB, Downloads shrank by 2.3 GB and the scanned total grew by 8.6 GB.](docs/demo.svg)
+![The diskdelta desktop showing changes in Steam games, Downloads and caches. Orange bars mark growth and green bars mark freed space. Built-in demo data.](docs/desktop.png)
 
-## Try it in 20 seconds
+## Desktop app
+
+Open **Diskdelta** in your application menu after installing the Arch package,
+or run `diskdelta ui`. The app uses your system language where available
+and has a Finnish / English switch. Try `diskdelta ui --demo` for sample data.
+
+1. Click **Choose folder**, then **Scan now**. A scan runs in the background
+   and can be cancelled. Diskdelta never removes your scanned files.
+2. In **Overview**, select a folder and click **Explore** to drill down without
+   rescanning. **Open folder** opens it in your file manager. **Largest files**
+   lists up to 500 regular files from this scan. File names stay in memory.
+3. Scan the same folder again. In **Changes**, inspect an app group or switch
+   to individual folders. Filter by text, growth or shrinkage and export an
+   offline HTML report. Reports can include private paths.
+4. **History** lets you compare an earlier scan with the latest one. The chart
+   shows up to 30 recent scans, skips incomplete measurements and spaces points
+   by scan order. Folder sizes and app changes are from saved measurements.
+
+Desktop and command-line scans use the same local catalog. No account, upload
+or always-on service is required. The demo uses fictional data.
+
+### Arch Linux and CachyOS
+
+Install Git and base-devel, then review the [package recipe](packaging/arch/PKGBUILD).
+Build it from a normal user account. This installs the command, desktop entry,
+icon and Qt dependencies. The build downloads the latest default branch.
+
+```sh
+sudo pacman -S --needed git base-devel
+git clone https://github.com/zcvrdm77fr-dotcom/diskdelta.git
+cd diskdelta/packaging/arch
+makepkg -si
+```
+
+Search for **Diskdelta** in your launcher. The package is named
+`diskdelta-git`. [Packaging and AUR instructions](packaging/arch/README.md).
+
+### Other Linux desktops
+
+With a recent Python and pipx, install the desktop extra directly from Git.
+
+```sh
+pipx install 'diskdelta[ui] @ git+https://github.com/zcvrdm77fr-dotcom/diskdelta.git'
+diskdelta ui
+```
+
+From a local checkout, use `pipx install '.[ui]'` or run `./diskdelta ui` with
+PySide6 installed. For a particular directory use `diskdelta ui ~/Downloads`.
+Pass `--lang fi` or `--lang en` to override the initial language.
+
+## Terminal
 
 Use Git and Python 3.8+ with SQLite. The demo uses built-in sample data.
 It never scans your files or opens your history.
@@ -118,9 +167,9 @@ JSON rows contain signed `delta`, `previous` and `current` byte counts and
 either `path` or `group`. Check `partial` before using totals. The first
 `check --json` has `"before": null` and no rows. Warnings go to stderr.
 
-## Install
+## Install the CLI alone
 
-To keep using the standalone script from anywhere, put it on your PATH.
+To use the standalone command without desktop support, put the script on your PATH.
 
 ```sh
 install -Dm755 diskdelta "$HOME/.local/bin/diskdelta"
@@ -130,12 +179,6 @@ Alternatively, use `pipx install .` from the checkout with a current Python
 and pipx, or install with `python3 -m pip install .` inside a virtual environment.
 There are no third-party runtime dependencies. The optional TUI needs Python's
 `curses` module.
-
-**Arch Linux and CachyOS.** The [PKGBUILD](packaging/arch/PKGBUILD) builds
-`diskdelta-git` from the upstream default branch. After the changes are on
-that branch, review the recipe and run `cd packaging/arch && makepkg -si` as
-a regular user with Git and base-devel installed. For a feature branch use
-the standalone script above.
 
 ## Optional daily scans with systemd
 
@@ -189,7 +232,7 @@ freed pages without immediately reducing the database file size.
 
 ## Contribute
 
-Run `python3 -m unittest -v` from the checkout. Found a missed application
+Run `python3 -m unittest -v` from the checkout. Install PySide6 to include desktop tests. Found a missed application
 path? [Open an issue](https://github.com/zcvrdm77fr-dotcom/diskdelta/issues)
 with an anonymized path, the expected group, your filesystem and the output
 of `./diskdelta --version`. A tiny example that reproduces the problem helps.

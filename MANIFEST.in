@@ -4,3 +4,5 @@ include packaging/arch/PKGBUILD
 include packaging/systemd/diskdelta.*
 include packaging/desktop/diskdelta.*
 include test_desktop.py
+include docs/desktop.png
+include packaging/arch/.SRCINFO packaging/arch/README.md packaging/arch/publish-aur.sh
